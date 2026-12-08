@@ -95,6 +95,29 @@
           "type": "number",
           "description": "Prior tax year roll market valuation in USD."
         },
+        "billableAssessedValue": {
+          "type": "number",
+          "description": "NYC phased-in billable (transitional) assessed value in USD (0 when missing)."
+        },
+        "nominalTaxRate": {
+          "type": "number",
+          "description": "Jurisdiction class nominal tax rate percentage (e.g., 10.762 for NYC Class 4)."
+        },
+        "localClassCode": {
+          "type": "string",
+          "maxLength": 16,
+          "description": "Local roll classification code (e.g., NYC O5 or Cook County 663)."
+        },
+        "rollStage": {
+          "type": "string",
+          "enum": ["final", "tentative"],
+          "description": "NYC DOF assessment roll stage (final vs tentative)."
+        },
+        "taxYear": {
+          "type": "string",
+          "maxLength": 10,
+          "description": "Assessment roll tax year string (e.g., 2027)."
+        },
         "effectiveTaxRate": {
           "type": "number",
           "description": "Effective property tax rate as a percentage (e.g., 3.15)."

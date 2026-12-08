@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Upload, X } from 'lucide-react';
 import type { AssetClass, Jurisdiction, PropertyAsset } from '../types';
+import { NYC_CLASS_TAX_RATES } from '../lib/avmEngine';
 
 interface PropertyModalProps {
   isOpen: boolean;
@@ -114,6 +115,13 @@ export function PropertyModal({
       yearBuilt: Number.isFinite(yr) && yr >= 1800 ? Math.round(yr) : 0,
       assessedValue: av,
       priorAssessedValue: Number.isFinite(pav) && pav > 0 ? pav : 0,
+      billableAssessedValue: 0,
+      nominalTaxRate:
+        jurisdiction === 'NYC'
+          ? assetClass === 'Multifamily'
+            ? NYC_CLASS_TAX_RATES['2']
+            : NYC_CLASS_TAX_RATES['4']
+          : 0,
       effectiveTaxRate: Number.isFinite(rate) && rate > 0 ? rate : 3.2,
       noi: Number.isFinite(nVal) && nVal > 0 ? nVal : 0,
       marketCapRate: Number.isFinite(cap) && cap > 0 ? cap : 7.0,
@@ -134,6 +142,9 @@ export function PropertyModal({
       dataProvenance: {
         rollValue: 'user_entered',
         priorRollValue: pav > 0 ? 'user_entered' : 'missing',
+        billableAssessedValue: 'missing',
+        nominalTaxRate: jurisdiction === 'NYC' ? 'estimated' : 'missing',
+        localClassCode: 'missing',
         grossSqFt: sf > 0 ? 'user_entered' : 'missing',
         yearBuilt: yr >= 1800 ? 'user_entered' : 'missing',
         noi: nVal > 0 ? 'user_entered' : 'missing',
@@ -219,6 +230,13 @@ export function PropertyModal({
         yearBuilt: yr,
         assessedValue: av,
         priorAssessedValue: pav,
+        billableAssessedValue: 0,
+        nominalTaxRate:
+          pJur === 'NYC'
+            ? pClass === 'Multifamily'
+              ? NYC_CLASS_TAX_RATES['2']
+              : NYC_CLASS_TAX_RATES['4']
+            : 0,
         effectiveTaxRate: Number(pRate) > 0 ? Number(pRate) : 3.5,
         noi: nVal,
         marketCapRate: cap,
@@ -239,6 +257,9 @@ export function PropertyModal({
         dataProvenance: {
           rollValue: 'user_entered',
           priorRollValue: pav > 0 ? 'user_entered' : 'missing',
+          billableAssessedValue: 'missing',
+          nominalTaxRate: pJur === 'NYC' ? 'estimated' : 'missing',
+          localClassCode: 'missing',
           grossSqFt: sf > 0 ? 'user_entered' : 'missing',
           yearBuilt: yr >= 1800 ? 'user_entered' : 'missing',
           noi: nVal > 0 ? 'user_entered' : 'missing',

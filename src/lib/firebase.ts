@@ -203,6 +203,21 @@ function buildSanitizedPropertyPayload(uid: string, prop: PropertyAsset) {
     compsSummary: (prop.compsSummary || []).slice(0, 12),
     verifiedSales: (prop.verifiedSales || []).slice(0, 12),
   };
+  if (typeof prop.billableAssessedValue === 'number' && Number.isFinite(prop.billableAssessedValue)) {
+    payload.billableAssessedValue = clampNumber(prop.billableAssessedValue, 0, 50_000_000_000);
+  }
+  if (typeof prop.nominalTaxRate === 'number' && Number.isFinite(prop.nominalTaxRate)) {
+    payload.nominalTaxRate = clampNumber(prop.nominalTaxRate, 0, 50);
+  }
+  if (prop.localClassCode && prop.localClassCode.trim()) {
+    payload.localClassCode = prop.localClassCode.trim().slice(0, 16);
+  }
+  if (prop.rollStage === 'final' || prop.rollStage === 'tentative') {
+    payload.rollStage = prop.rollStage;
+  }
+  if (prop.taxYear && prop.taxYear.trim()) {
+    payload.taxYear = prop.taxYear.trim().slice(0, 10);
+  }
   if (prop.dataProvenance) {
     payload.dataProvenance = prop.dataProvenance;
   }
@@ -235,7 +250,15 @@ export async function loadUserProperties(uid: string): Promise<PropertyAsset[]> 
         yearBuilt: Number(data.yearBuilt ?? 0),
         assessedValue: Number(data.assessedValue),
         priorAssessedValue: Number(data.priorAssessedValue ?? 0),
+        billableAssessedValue:
+          typeof data.billableAssessedValue === 'number' ? Number(data.billableAssessedValue) : 0,
+        nominalTaxRate:
+          typeof data.nominalTaxRate === 'number' ? Number(data.nominalTaxRate) : 0,
         effectiveTaxRate: Number(data.effectiveTaxRate),
+        localClassCode: typeof data.localClassCode === 'string' ? data.localClassCode : undefined,
+        rollStage:
+          data.rollStage === 'final' || data.rollStage === 'tentative' ? data.rollStage : undefined,
+        taxYear: typeof data.taxYear === 'string' ? data.taxYear : undefined,
         noi: Number(data.noi ?? 0),
         marketCapRate: Number(data.marketCapRate),
         vacancyRate: Number(data.vacancyRate ?? 0),

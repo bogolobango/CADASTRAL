@@ -228,13 +228,29 @@ export function buildStatutoryFilingPacket(
       },
       {
         label: 'DOF Roll Full Market Value (100%)',
-        value: formatCurrency(property.assessedValue),
+        value: `${formatCurrency(property.assessedValue)}${property.rollStage ? ` (${property.rollStage === 'final' ? 'Final Roll' : 'Tentative Roll'})` : ''}`,
         provenance: provenanceLabel(prov.rollValue),
       },
       {
         label: 'Statutory Assessed Value (45% of FMV)',
         value: formatCurrency(avm.statutoryAssessedValue),
         provenance: provenanceLabel(prov.rollValue),
+      },
+      {
+        label: 'Billable (Transitional) Assessed Value',
+        value:
+          (property.billableAssessedValue ?? 0) > 0
+            ? formatCurrency(property.billableAssessedValue ?? 0)
+            : 'Missing (Using FMV x Eff. Rate)',
+        provenance: provenanceLabel(prov.billableAssessedValue ?? 'missing'),
+      },
+      {
+        label: 'Class Nominal Tax Rate',
+        value:
+          (property.nominalTaxRate ?? 0) > 0
+            ? `${(property.nominalTaxRate ?? 0).toFixed(3)}%`
+            : 'Not Set',
+        provenance: provenanceLabel(prov.nominalTaxRate ?? 'missing'),
       },
       {
         label: 'Claimed Full Market Value (AVM)',
@@ -244,6 +260,13 @@ export function buildStatutoryFilingPacket(
       {
         label: 'Requested Assessed Value (45%)',
         value: targetAssessed45 !== null ? formatCurrency(targetAssessed45) : 'Pending Valuation',
+        provenance: isScreeningOnly ? 'Missing' : 'Modeled from Entered Data',
+      },
+      {
+        label: 'Est. Annual Tax Savings (once phased in)',
+        value: isScreeningOnly
+          ? 'Pending Valuation'
+          : `${formatCurrency(avm.grossAnnualTaxSavings)}/yr (first-year savings will be lower)`,
         provenance: isScreeningOnly ? 'Missing' : 'Modeled from Entered Data',
       },
       {
@@ -257,6 +280,11 @@ export function buildStatutoryFilingPacket(
         provenance: provenanceLabel(prov.marketCapRate),
       },
       {
+        label: `Fee Schedule (${property.contingencyFeePct}% Contingency · Deposit Credited)`,
+        value: `Deposit ${formatCurrency(property.evidenceFee)} · Credited ${formatCurrency(avm.depositCredited)} · Balance Due ${formatCurrency(avm.balanceDueAfterDeposit)} (Total Fee ${formatCurrency(avm.contingencyFeeAmount)})`,
+        provenance: 'User-Entered',
+      },
+      {
         label: 'Certiorari Representative',
         value: property.assignedCounsel,
         provenance: 'User-Entered',
@@ -264,7 +292,7 @@ export function buildStatutoryFilingPacket(
     ];
     const affidavitText = isScreeningOnly
       ? `DRAFT PLACEHOLDER — DO NOT FILE. Observed NYC DOF Full Market Value for BBL ${property.parcelId} (${property.address}) is ${formatCurrency(property.assessedValue)} (45% statutory assessed value ${formatCurrency(avm.statutoryAssessedValue)}). Enter audited TC201/RPIE Pre-Tax NOI to calculate a defensible full market value claim.`
-      : `Applicant applies to the Tax Commission of the City of New York pursuant to NYC Charter §163 for review of BBL ${property.parcelId} (${property.address}). Based on Pre-Tax NOI of ${formatCurrency(property.noi)} (${provenanceLabel(prov.noi)}) capitalized at a tax-loaded rate of ${avm.taxLoadedCapRate}% (${property.marketCapRate}% cap rate + ${property.effectiveTaxRate}% effective tax rate), indicated Full Market Value is ${claimedFmvLabel} (45% assessed value ${targetAssessed45 !== null ? formatCurrency(targetAssessed45) : 'N/A'}).`;
+      : `Applicant applies to the Tax Commission of the City of New York pursuant to NYC Charter §163 for review of BBL ${property.parcelId} (${property.address}). Based on Pre-Tax NOI of ${formatCurrency(property.noi)} (${provenanceLabel(prov.noi)}) capitalized at a tax-loaded rate of ${avm.taxLoadedCapRate}% (${property.marketCapRate}% cap rate + ${property.effectiveTaxRate}% effective tax rate), indicated Full Market Value is ${claimedFmvLabel} (45% assessed value ${targetAssessed45 !== null ? formatCurrency(targetAssessed45) : 'N/A'}). Indicated annual tax savings of ${formatCurrency(avm.grossAnnualTaxSavings)} are once phased in; first-year savings will be lower due to NYC's 5-year transitional assessment phase-in.`;
     const checklist = [
       'Attach prior-year RPIE filing confirmation receipt (mandatory for Class 2/4 > $40K assessed)',
       'Execute TC201 Income & Expense schedule signed by entity officer or CPA (required if assessed > $5M)',
@@ -347,6 +375,11 @@ export function buildStatutoryFilingPacket(
         provenance: provenanceLabel(prov.vacancyRate),
       },
       {
+        label: `Fee Schedule (${property.contingencyFeePct}% Contingency · Deposit Credited)`,
+        value: `Deposit ${formatCurrency(property.evidenceFee)} · Credited ${formatCurrency(avm.depositCredited)} · Balance Due ${formatCurrency(avm.balanceDueAfterDeposit)} (Total Fee ${formatCurrency(avm.contingencyFeeAmount)})`,
+        provenance: 'User-Entered',
+      },
+      {
         label: 'Counsel of Record',
         value: property.assignedCounsel,
         provenance: 'User-Entered',
@@ -425,6 +458,11 @@ export function buildStatutoryFilingPacket(
       label: 'Pre-Tax NOI',
       value: noiLabel,
       provenance: provenanceLabel(prov.noi),
+    },
+    {
+      label: `Fee Schedule (${property.contingencyFeePct}% Contingency · Deposit Credited)`,
+      value: `Deposit ${formatCurrency(property.evidenceFee)} · Credited ${formatCurrency(avm.depositCredited)} · Balance Due ${formatCurrency(avm.balanceDueAfterDeposit)} (Total Fee ${formatCurrency(avm.contingencyFeeAmount)})`,
+      provenance: 'User-Entered',
     },
     {
       label: 'Registered Agent / Counsel',

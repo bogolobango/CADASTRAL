@@ -7,28 +7,59 @@ import type {
   PropertyProvenance,
 } from '../types';
 
+// FY25 published rates (nyc.gov/site/finance/property/property-tax-rates.page). Update when DOF publishes the current year.
+export const NYC_CLASS_TAX_RATES: Record<'2' | '4', number> = {
+  '2': 12.500,
+  '4': 10.762,
+};
+
+// Statutory assessment ratios by jurisdiction and local classification:
+// - NYC RPTL §1802 / §1805: Class 2 & Class 4 assessed at 45% of Full Market Value.
+// - Cook County Classification Ordinance: Class 5 (5xx) commercial/industrial = 25%;
+//   Class 3 (3xx) multifamily = 10%; Incentive classes 6b, 7, 8 (6xx/7xx/8xx) = 10%.
+//   Verify incentive levels and class codes against the Cook County Assessor's classification
+//   document; incentive levels can step up in later years.
+// - Texas Property Tax Code §23.01: 100% of Market Value.
 export function getStatutoryAssessmentRatio(
   jurisdiction: Jurisdiction,
-  assetClass: AssetClass
+  assetClass: AssetClass,
+  localClassCode?: string
 ): number {
   if (jurisdiction === 'NYC') return 0.45;
   if (jurisdiction === 'Cook County') {
+    const code = (localClassCode ?? '').trim();
+    if (code) {
+      if (code.startsWith('6') || code.startsWith('7') || code.startsWith('8')) return 0.1;
+      if (code.startsWith('3')) return 0.1;
+      if (code.startsWith('5')) return 0.25;
+    }
     return assetClass === 'Multifamily' ? 0.1 : 0.25;
   }
   return 1.0;
 }
 
 export function getDefaultProvenance(property: PropertyAsset): PropertyProvenance {
-  if (property.dataProvenance) return property.dataProvenance;
+  const existing = property.dataProvenance;
   return {
-    rollValue: 'user_entered',
-    priorRollValue: property.priorAssessedValue > 0 ? 'user_entered' : 'missing',
-    grossSqFt: property.grossSqFt > 0 ? 'user_entered' : 'missing',
-    yearBuilt: property.yearBuilt >= 1800 ? 'user_entered' : 'missing',
-    noi: property.noi > 0 ? 'user_entered' : 'missing',
-    vacancyRate: property.vacancyRate > 0 ? 'user_entered' : 'missing',
-    expenseRatio: property.expenseRatio > 0 ? 'user_entered' : 'missing',
-    marketCapRate: 'estimated',
+    rollValue: existing?.rollValue ?? 'user_entered',
+    priorRollValue:
+      existing?.priorRollValue ?? (property.priorAssessedValue > 0 ? 'user_entered' : 'missing'),
+    billableAssessedValue:
+      existing?.billableAssessedValue ??
+      ((property.billableAssessedValue ?? 0) > 0 ? 'user_entered' : 'missing'),
+    nominalTaxRate:
+      existing?.nominalTaxRate ??
+      ((property.nominalTaxRate ?? 0) > 0 ? 'estimated' : 'missing'),
+    localClassCode:
+      existing?.localClassCode ??
+      (property.localClassCode?.trim() ? 'user_entered' : 'missing'),
+    grossSqFt: existing?.grossSqFt ?? (property.grossSqFt > 0 ? 'user_entered' : 'missing'),
+    yearBuilt: existing?.yearBuilt ?? (property.yearBuilt >= 1800 ? 'user_entered' : 'missing'),
+    noi: existing?.noi ?? (property.noi > 0 ? 'user_entered' : 'missing'),
+    vacancyRate: existing?.vacancyRate ?? (property.vacancyRate > 0 ? 'user_entered' : 'missing'),
+    expenseRatio:
+      existing?.expenseRatio ?? (property.expenseRatio > 0 ? 'user_entered' : 'missing'),
+    marketCapRate: existing?.marketCapRate ?? 'estimated',
   };
 }
 
@@ -67,7 +98,8 @@ export function computePropertyAvm(property: PropertyAsset): AvmCalculation {
   const hasSqFt = property.grossSqFt > 0;
   const statutoryAssessmentRatio = getStatutoryAssessmentRatio(
     property.jurisdiction,
-    property.assetClass
+    property.assetClass,
+    property.localClassCode
   );
   const statutoryAssessedValue = Math.round(rollMarketValue * statutoryAssessmentRatio);
 
@@ -118,7 +150,15 @@ export function computePropertyAvm(property: PropertyAsset): AvmCalculation {
       : null;
 
   const taxRateDec = property.effectiveTaxRate / 100;
-  const currentAnnualTax = Math.round(rollMarketValue * taxRateDec);
+  const billableAssessedValue = property.billableAssessedValue ?? 0;
+  const nominalTaxRate = property.nominalTaxRate ?? 0;
+  // NYC RPTL §1805: NYC bills Class 2 & 4 properties on billable (transitional) assessed value
+  // multiplied by the class nominal tax rate, not full market value x effective tax rate.
+  const usesNycBillable =
+    property.jurisdiction === 'NYC' && billableAssessedValue > 0 && nominalTaxRate > 0;
+  const currentAnnualTax = usesNycBillable
+    ? Math.round(billableAssessedValue * (nominalTaxRate / 100))
+    : Math.round(rollMarketValue * taxRateDec);
   const assessedPerSqFt = hasSqFt ? Math.round(rollMarketValue / property.grossSqFt) : null;
 
   // Gate: Without real Pre-Tax NOI or Verified Deed Sales, this is a Screening Flag only — NEVER a valuation.
@@ -154,6 +194,8 @@ export function computePropertyAvm(property: PropertyAsset): AvmCalculation {
       modeledAnnualTax: currentAnnualTax,
       grossAnnualTaxSavings: 0,
       contingencyFeeAmount: 0,
+      depositCredited: 0,
+      balanceDueAfterDeposit: 0,
       netCfoSavings: 0,
       impliedEquityLift: 0,
       recommendation: 'Screening Only (Enter NOI)',
@@ -196,12 +238,34 @@ export function computePropertyAvm(property: PropertyAsset): AvmCalculation {
     (((rollMarketValue - blendedAvmValue) / rollMarketValue) * 100).toFixed(1)
   );
   const indicatedReduction = Math.max(0, rollMarketValue - blendedAvmValue);
-  const modeledAnnualTax = Math.round(Math.min(rollMarketValue, blendedAvmValue) * taxRateDec);
-  const grossAnnualTaxSavings = Math.max(0, currentAnnualTax - modeledAnnualTax);
+  const reducedStatutoryAssessedValue = Math.round(
+    Math.min(rollMarketValue, blendedAvmValue) * statutoryAssessmentRatio
+  );
 
-  const rawContingency = Math.round(grossAnnualTaxSavings * (property.contingencyFeePct / 100));
+  // NYC RPTL §1805 transitional assessment: report fully phased-in annual savings =
+  // (statutory AV - reduced statutory AV) x nominalTaxRate / 100.
+  // First-year savings will be lower while transitional AV phases in over 5 years.
+  const usesNycNominalForSavings = property.jurisdiction === 'NYC' && nominalTaxRate > 0;
+  const modeledAnnualTax = usesNycNominalForSavings
+    ? Math.round(reducedStatutoryAssessedValue * (nominalTaxRate / 100))
+    : Math.round(Math.min(rollMarketValue, blendedAvmValue) * taxRateDec);
+  const grossAnnualTaxSavings = usesNycNominalForSavings
+    ? Math.max(
+        0,
+        Math.round(
+          (statutoryAssessedValue - reducedStatutoryAssessedValue) * (nominalTaxRate / 100)
+        )
+      )
+    : Math.max(0, currentAnnualTax - modeledAnnualTax);
+
+  // Pricing sheet fee model: upfront evidence deposit is credited against the contingency fee
+  // rather than acting as a minimum fee floor.
   const contingencyFeeAmount =
-    grossAnnualTaxSavings > 0 ? Math.max(property.evidenceFee, rawContingency) : 0;
+    grossAnnualTaxSavings > 0
+      ? Math.round(grossAnnualTaxSavings * (property.contingencyFeePct / 100))
+      : 0;
+  const depositCredited = Math.min(property.evidenceFee, contingencyFeeAmount);
+  const balanceDueAfterDeposit = contingencyFeeAmount - depositCredited;
   const netCfoSavings = Math.max(0, grossAnnualTaxSavings - contingencyFeeAmount);
 
   const impliedEquityLift =
@@ -262,6 +326,8 @@ export function computePropertyAvm(property: PropertyAsset): AvmCalculation {
     modeledAnnualTax,
     grossAnnualTaxSavings,
     contingencyFeeAmount,
+    depositCredited,
+    balanceDueAfterDeposit,
     netCfoSavings,
     impliedEquityLift,
     recommendation,

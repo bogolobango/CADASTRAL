@@ -655,7 +655,14 @@ export function PortfolioOverview({
                     </p>
                   </td>
                   <td className="py-3 px-3 text-right font-mono tabular-nums text-[#0F172A]">
-                    <p>{formatCurrency(property.assessedValue, true)}</p>
+                    <p>
+                      {formatCurrency(property.assessedValue, true)}
+                      {property.rollStage && (
+                        <span className="ml-1 text-[10px] uppercase text-[#64748B]">
+                          ({property.rollStage})
+                        </span>
+                      )}
+                    </p>
                     <p className="text-[11px] text-[#64748B] mt-0.5">
                       {avm.yoyAssessmentJumpPct !== null
                         ? `YoY ${avm.yoyAssessmentJumpPct >= 0 ? '+' : ''}${avm.yoyAssessmentJumpPct}%`
@@ -718,6 +725,9 @@ export function PortfolioOverview({
                         </p>
                         <p className="text-[11px] text-[#64748B] mt-0.5">
                           Net {formatCurrency(avm.netCfoSavings)}
+                          {property.jurisdiction === 'NYC' && avm.grossAnnualTaxSavings > 0
+                            ? ' (once phased in)'
+                            : ''}
                         </p>
                       </>
                     )}

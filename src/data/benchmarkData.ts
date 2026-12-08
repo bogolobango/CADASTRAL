@@ -1,4 +1,5 @@
 import type { Jurisdiction, JurisdictionStatuteInfo, PropertyAsset } from '../types';
+import { NYC_CLASS_TAX_RATES } from '../lib/avmEngine';
 
 /**
  * Factual statutory rules and filing procedures only.
@@ -76,11 +77,15 @@ export const BENCHMARK_PORTFOLIO: PropertyAsset[] = [
     assetClass: 'Office',
     grossSqFt: 148500,
     yearBuilt: 1968,
-    // Roll Full Market Value ($48.6M -> 45% Statutory Assessed = $21.87M; Eff Tax Rate 4.78% = 10.62% * 45%)
+    // Roll Full Market Value ($48.6M -> 45% Statutory Assessed = $21.87M; Eff Tax Rate = 10.762% * 45% = 4.843%)
     assessedValue: 48600000,
     priorAssessedValue: 42600000,
-    effectiveTaxRate: 4.78,
-    // Pre-Tax NOI ($4.68M / (7.40% + 4.78%) = $38.42M Income Value -> ~20.9% over-assessed -> Strong File)
+    billableAssessedValue: 0,
+    nominalTaxRate: NYC_CLASS_TAX_RATES['4'],
+    localClassCode: 'O4',
+    rollStage: 'final',
+    effectiveTaxRate: Number((NYC_CLASS_TAX_RATES['4'] * 0.45).toFixed(3)),
+    // Pre-Tax NOI ($4.68M / (7.40% + 4.843%) = $38.23M Income Value -> ~21.3% over-assessed -> Strong File)
     noi: 4680000,
     marketCapRate: 7.4,
     vacancyRate: 19.5,
@@ -100,6 +105,9 @@ export const BENCHMARK_PORTFOLIO: PropertyAsset[] = [
     dataProvenance: {
       rollValue: 'user_entered',
       priorRollValue: 'user_entered',
+      billableAssessedValue: 'missing',
+      nominalTaxRate: 'estimated',
+      localClassCode: 'user_entered',
       grossSqFt: 'user_entered',
       yearBuilt: 'user_entered',
       noi: 'user_entered',
@@ -122,8 +130,12 @@ export const BENCHMARK_PORTFOLIO: PropertyAsset[] = [
     // Roll Full Market Value = $52.0M (45% Assessed = $23.4M)
     assessedValue: 52000000,
     priorAssessedValue: 50800000,
-    effectiveTaxRate: 4.78,
-    // Pre-Tax NOI = $6.25M / (7.00% + 4.78% = 11.78%) = $53.06M (> $52.0M Roll FMV -> 0% over-assessed -> HOLD!)
+    billableAssessedValue: 0,
+    nominalTaxRate: NYC_CLASS_TAX_RATES['4'],
+    localClassCode: 'O5',
+    rollStage: 'final',
+    effectiveTaxRate: Number((NYC_CLASS_TAX_RATES['4'] * 0.45).toFixed(3)),
+    // Pre-Tax NOI = $6.25M / (7.00% + 4.843% = 11.843%) = $52.77M (> $52.0M Roll FMV -> 0% over-assessed -> HOLD!)
     noi: 6250000,
     marketCapRate: 7.0,
     vacancyRate: 6.5,
@@ -143,6 +155,9 @@ export const BENCHMARK_PORTFOLIO: PropertyAsset[] = [
     dataProvenance: {
       rollValue: 'user_entered',
       priorRollValue: 'user_entered',
+      billableAssessedValue: 'missing',
+      nominalTaxRate: 'estimated',
+      localClassCode: 'user_entered',
       grossSqFt: 'user_entered',
       yearBuilt: 'user_entered',
       noi: 'user_entered',
@@ -165,6 +180,9 @@ export const BENCHMARK_PORTFOLIO: PropertyAsset[] = [
     // Roll Full Market Value = $36.4M (25% Class 5 Assessed = $9.1M)
     assessedValue: 36400000,
     priorAssessedValue: 31200000,
+    billableAssessedValue: 0,
+    nominalTaxRate: 0,
+    localClassCode: '591',
     effectiveTaxRate: 5.12,
     // Pre-Tax NOI = $3.75M / (8.20% + 5.12% = 13.32%) = $28.15M (~22.7% over-assessed -> Strong File)
     noi: 3750000,
@@ -186,6 +204,9 @@ export const BENCHMARK_PORTFOLIO: PropertyAsset[] = [
     dataProvenance: {
       rollValue: 'user_entered',
       priorRollValue: 'user_entered',
+      billableAssessedValue: 'missing',
+      nominalTaxRate: 'missing',
+      localClassCode: 'user_entered',
       grossSqFt: 'user_entered',
       yearBuilt: 'user_entered',
       noi: 'user_entered',
@@ -207,6 +228,9 @@ export const BENCHMARK_PORTFOLIO: PropertyAsset[] = [
     yearBuilt: 2004,
     assessedValue: 24900000,
     priorAssessedValue: 21400000,
+    billableAssessedValue: 0,
+    nominalTaxRate: 0,
+    localClassCode: '517',
     effectiveTaxRate: 4.88,
     // Pre-Tax NOI = $2.62M / (7.65% + 4.88% = 12.53%) = $20.91M (~16.0% over-assessed -> Strong File)
     noi: 2620000,
@@ -228,6 +252,9 @@ export const BENCHMARK_PORTFOLIO: PropertyAsset[] = [
     dataProvenance: {
       rollValue: 'user_entered',
       priorRollValue: 'user_entered',
+      billableAssessedValue: 'missing',
+      nominalTaxRate: 'missing',
+      localClassCode: 'user_entered',
       grossSqFt: 'user_entered',
       yearBuilt: 'user_entered',
       noi: 'user_entered',
@@ -249,9 +276,13 @@ export const BENCHMARK_PORTFOLIO: PropertyAsset[] = [
     yearBuilt: 2012,
     assessedValue: 61800000,
     priorAssessedValue: 59100000,
-    effectiveTaxRate: 3.18,
-    // Pre-Tax NOI = $5.04M / (5.50% + 3.18% = 8.68%) = $58.06M (~6.0% over-assessed -> Selective Review)
-    noi: 5040000,
+    billableAssessedValue: 0,
+    nominalTaxRate: NYC_CLASS_TAX_RATES['2'],
+    localClassCode: 'D7',
+    rollStage: 'final',
+    effectiveTaxRate: Number((NYC_CLASS_TAX_RATES['2'] * 0.45).toFixed(3)),
+    // Pre-Tax NOI = $6.45M / (5.50% + 5.625% = 11.125%) = $57.98M (~6.2% over-assessed -> Selective Review)
+    noi: 6450000,
     marketCapRate: 5.5,
     vacancyRate: 4.5,
     expenseRatio: 35.0,
@@ -270,6 +301,9 @@ export const BENCHMARK_PORTFOLIO: PropertyAsset[] = [
     dataProvenance: {
       rollValue: 'user_entered',
       priorRollValue: 'user_entered',
+      billableAssessedValue: 'missing',
+      nominalTaxRate: 'estimated',
+      localClassCode: 'user_entered',
       grossSqFt: 'user_entered',
       yearBuilt: 'user_entered',
       noi: 'user_entered',
@@ -291,6 +325,8 @@ export const BENCHMARK_PORTFOLIO: PropertyAsset[] = [
     yearBuilt: 2016,
     assessedValue: 44800000,
     priorAssessedValue: 38900000,
+    billableAssessedValue: 0,
+    nominalTaxRate: 0,
     effectiveTaxRate: 2.48,
     // Pre-Tax NOI = $3.48M / (6.35% + 2.48% = 8.83%) = $39.41M (~12.0% over-assessed -> Strong File)
     noi: 3480000,
@@ -312,6 +348,9 @@ export const BENCHMARK_PORTFOLIO: PropertyAsset[] = [
     dataProvenance: {
       rollValue: 'user_entered',
       priorRollValue: 'user_entered',
+      billableAssessedValue: 'missing',
+      nominalTaxRate: 'missing',
+      localClassCode: 'missing',
       grossSqFt: 'user_entered',
       yearBuilt: 'user_entered',
       noi: 'user_entered',

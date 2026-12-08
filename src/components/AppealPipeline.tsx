@@ -72,7 +72,8 @@ export function AppealPipeline({
     let projectedGross = 0;
     let projectedFee = 0;
     let realizedTaxSavings = 0;
-    let creditedEvidenceFees = 0;
+    let creditedDeposits = 0;
+    let balanceDueAfterDeposit = 0;
 
     for (const { property, avm } of enriched) {
       if (property.appealStage === 'Decided') {
@@ -81,7 +82,8 @@ export function AppealPipeline({
       } else {
         projectedGross += avm.grossAnnualTaxSavings;
         projectedFee += avm.contingencyFeeAmount;
-        creditedEvidenceFees += property.evidenceFee;
+        creditedDeposits += avm.depositCredited;
+        balanceDueAfterDeposit += avm.balanceDueAfterDeposit;
       }
     }
     return {
@@ -89,7 +91,8 @@ export function AppealPipeline({
       projectedFee,
       projectedNetCfo: Math.max(0, projectedGross - projectedFee),
       realizedTaxSavings,
-      creditedEvidenceFees,
+      creditedDeposits,
+      balanceDueAfterDeposit,
     };
   }, [enriched]);
 
@@ -151,7 +154,8 @@ export function AppealPipeline({
             {formatCurrency(economics.projectedFee)}
           </p>
           <p className="mt-1 text-xs text-[#64748B] tabular-nums">
-            Includes {formatCurrency(economics.creditedEvidenceFees)} credited evidence fees
+            Credited {formatCurrency(economics.creditedDeposits)} · Balance{' '}
+            {formatCurrency(economics.balanceDueAfterDeposit)}
           </p>
         </div>
         <div className="p-5">
@@ -318,9 +322,12 @@ export function AppealPipeline({
                         </div>
                       ) : (
                         <>
-                          <p>{property.contingencyFeePct}% contingency</p>
+                          <p>
+                            {property.contingencyFeePct}% ({formatCurrency(avm.contingencyFeeAmount)})
+                          </p>
                           <p className="text-[11px] text-[#64748B]">
-                            ${property.evidenceFee} credited
+                            Dep ${property.evidenceFee} · Cred {formatCurrency(avm.depositCredited)} ·
+                            Bal {formatCurrency(avm.balanceDueAfterDeposit)}
                           </p>
                         </>
                       )}
@@ -372,9 +379,16 @@ export function AppealPipeline({
                       ) : avm.valuationMode === 'screening_only' ? (
                         <span className="text-[#94A3B8]">—</span>
                       ) : (
-                        <span className={avm.netCfoSavings > 0 ? 'text-[#16A34A]' : 'text-[#64748B]'}>
-                          {formatCurrency(avm.netCfoSavings)}
-                        </span>
+                        <>
+                          <p className={avm.netCfoSavings > 0 ? 'text-[#16A34A]' : 'text-[#64748B]'}>
+                            {formatCurrency(avm.netCfoSavings)}
+                          </p>
+                          {property.jurisdiction === 'NYC' && avm.netCfoSavings > 0 && (
+                            <p className="text-[10px] font-sans font-normal text-[#64748B]">
+                              once phased in
+                            </p>
+                          )}
+                        </>
                       )}
                     </td>
 

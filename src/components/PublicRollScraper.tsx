@@ -14,7 +14,7 @@ import type {
   ScrapedRollRecord,
   ScrapeSourceCitation,
 } from '../types';
-import { formatCurrency, formatNumber } from '../lib/avmEngine';
+import { formatCurrency, formatNumber, getStatutoryAssessmentRatio } from '../lib/avmEngine';
 
 interface PublicRollScraperProps {
   ownerId: string;
@@ -54,7 +54,12 @@ function convertRecordToPropertyAsset(rec: ScrapedRollRecord, ownerId: string): 
     yearBuilt: rec.yearBuilt,
     assessedValue: rec.assessedValue,
     priorAssessedValue: rec.priorAssessedValue,
+    billableAssessedValue: rec.billableAssessedValue ?? 0,
+    nominalTaxRate: rec.nominalTaxRate ?? 0,
     effectiveTaxRate: rec.effectiveTaxRate,
+    localClassCode: rec.localClassCode,
+    rollStage: rec.rollStage,
+    taxYear: rec.taxYear,
     // Explicitly 0 until real T12 / RPIE financials are entered by user
     noi: 0,
     marketCapRate: rec.marketCapRate,
@@ -589,16 +594,27 @@ export function PublicRollScraper({
                       </td>
                       <td className="py-3 px-3 font-mono tabular-nums text-[#0F172A]">
                         <p className="font-semibold">{formatCurrency(rec.assessedValue, true)}</p>
-                        <p className="text-[10px] text-[#15803D]">OBSERVED FMV</p>
+                        <p className="text-[10px] text-[#15803D]">
+                          OBSERVED FMV
+                          {rec.rollStage
+                            ? ` · ${rec.rollStage.toUpperCase()} ROLL${rec.taxYear ? ` FY${rec.taxYear.slice(-2)}` : ''}`
+                            : ''}
+                        </p>
                       </td>
                       <td className="py-3 px-3 text-right font-mono tabular-nums text-[#475569]">
                         <p>{formatCurrency(rec.statutoryAssessedValue, true)}</p>
                         <p className="text-[10px] text-[#64748B]">
                           {rec.jurisdiction === 'NYC'
-                            ? '45% DOF Ratio'
-                            : rec.assetClass === 'Multifamily'
-                              ? '10% Class 3'
-                              : '25% Class 5'}
+                            ? rec.billableAssessedValue && rec.billableAssessedValue > 0
+                              ? `45% · Billable ${formatCurrency(rec.billableAssessedValue, true)}`
+                              : '45% DOF Ratio'
+                            : `${Math.round(
+                                getStatutoryAssessmentRatio(
+                                  rec.jurisdiction,
+                                  rec.assetClass,
+                                  rec.localClassCode
+                                ) * 100
+                              )}%${rec.localClassCode ? ` Cls ${rec.localClassCode}` : ''}`}
                         </p>
                       </td>
                       <td className="py-3 px-3 text-right font-mono tabular-nums">

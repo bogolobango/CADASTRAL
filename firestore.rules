@@ -80,11 +80,15 @@ service cloud.firestore {
     function isValidProvenanceMap(val) {
       return val is map &&
         val.keys().hasOnly([
-          'rollValue', 'priorRollValue', 'grossSqFt', 'yearBuilt',
+          'rollValue', 'priorRollValue', 'billableAssessedValue', 'nominalTaxRate',
+          'localClassCode', 'grossSqFt', 'yearBuilt',
           'noi', 'vacancyRate', 'expenseRatio', 'marketCapRate'
         ]) &&
         (!('rollValue' in val) || isValidProvenanceTag(val.rollValue)) &&
         (!('priorRollValue' in val) || isValidProvenanceTag(val.priorRollValue)) &&
+        (!('billableAssessedValue' in val) || isValidProvenanceTag(val.billableAssessedValue)) &&
+        (!('nominalTaxRate' in val) || isValidProvenanceTag(val.nominalTaxRate)) &&
+        (!('localClassCode' in val) || isValidProvenanceTag(val.localClassCode)) &&
         (!('grossSqFt' in val) || isValidProvenanceTag(val.grossSqFt)) &&
         (!('yearBuilt' in val) || isValidProvenanceTag(val.yearBuilt)) &&
         (!('noi' in val) || isValidProvenanceTag(val.noi)) &&
@@ -105,6 +109,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'ownerId', 'parcelId', 'name', 'address', 'jurisdiction', 'submarket',
           'assetClass', 'grossSqFt', 'yearBuilt', 'assessedValue', 'priorAssessedValue',
+          'billableAssessedValue', 'nominalTaxRate', 'localClassCode', 'rollStage', 'taxYear',
           'effectiveTaxRate', 'noi', 'marketCapRate', 'vacancyRate', 'expenseRatio',
           'weightIncome', 'weightComps', 'weightEquity', 'contingencyFeePct', 'evidenceFee',
           'appealStage', 'assignedCounsel', 'filingDeadline', 'primaryArgument',
@@ -122,6 +127,11 @@ service cloud.firestore {
         data.yearBuilt is int && data.yearBuilt >= 0 && data.yearBuilt <= 2035 &&
         data.assessedValue is number && data.assessedValue > 0 && data.assessedValue <= 50000000000 &&
         data.priorAssessedValue is number && data.priorAssessedValue >= 0 && data.priorAssessedValue <= 50000000000 &&
+        (!('billableAssessedValue' in data) || (data.billableAssessedValue is number && data.billableAssessedValue >= 0 && data.billableAssessedValue <= 50000000000)) &&
+        (!('nominalTaxRate' in data) || (data.nominalTaxRate is number && data.nominalTaxRate >= 0 && data.nominalTaxRate <= 50)) &&
+        (!('localClassCode' in data) || (data.localClassCode is string && data.localClassCode.size() >= 1 && data.localClassCode.size() <= 16)) &&
+        (!('rollStage' in data) || data.rollStage in ['final', 'tentative']) &&
+        (!('taxYear' in data) || (data.taxYear is string && data.taxYear.size() >= 1 && data.taxYear.size() <= 10)) &&
         data.effectiveTaxRate is number && data.effectiveTaxRate > 0 && data.effectiveTaxRate <= 25 &&
         data.noi is number && data.noi >= 0 && data.noi <= 5000000000 &&
         data.marketCapRate is number && data.marketCapRate >= 1 && data.marketCapRate <= 25 &&
@@ -230,7 +240,9 @@ service cloud.firestore {
             // Action 3: Edit core property roll details
             incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'address', 'parcelId', 'submarket', 'assessedValue',
-              'priorAssessedValue', 'effectiveTaxRate', 'grossSqFt', 'yearBuilt', 'updatedAt'
+              'priorAssessedValue', 'billableAssessedValue', 'nominalTaxRate',
+              'localClassCode', 'rollStage', 'taxYear',
+              'effectiveTaxRate', 'grossSqFt', 'yearBuilt', 'updatedAt'
             ])
           );
 

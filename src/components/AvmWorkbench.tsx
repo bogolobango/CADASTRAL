@@ -331,6 +331,10 @@ export function AvmWorkbench({
           assetClass: activeProperty.assetClass,
           assessedValue: activeProperty.assessedValue,
           parcelId: activeProperty.parcelId,
+          buildingClass: activeProperty.localClassCode,
+          localClassCode: activeProperty.localClassCode,
+          taxYear: activeProperty.taxYear,
+          rollStage: activeProperty.rollStage,
         }),
       });
       const data = await res.json();
@@ -339,7 +343,11 @@ export function AvmWorkbench({
       }
       const nextComps = (data.comps ?? []) as CompPeer[];
       if (nextComps.length === 0) {
-        setPeerError('No comparable parcels matched the value band on the public roll.');
+        setPeerError(
+          data?.note
+            ? String(data.note)
+            : 'No comparable parcels matched the building class and value band on the public roll.'
+        );
         return;
       }
       setCompsSummary(nextComps);
@@ -367,6 +375,7 @@ export function AvmWorkbench({
           submarket: activeProperty.submarket,
           assetClass: activeProperty.assetClass,
           assessedValue: activeProperty.assessedValue,
+          buildingClass: activeProperty.localClassCode,
         }),
       });
       const data = await res.json();
@@ -384,7 +393,7 @@ export function AvmWorkbench({
           citations: Array.isArray(data.citations) ? data.citations : [],
         });
       } else if (!data.note) {
-        setSalesNote('No recent recorded commercial sales matched this borough and price band.');
+        setSalesNote('No recent recorded commercial sales matched this building class, borough, and price band.');
       }
     } catch (err) {
       setSalesError(err instanceof Error ? err.message : 'Unable to fetch verified deed sales.');
@@ -496,14 +505,16 @@ export function AvmWorkbench({
 
   const handleCopyMarkdown = () => {
     if (!activeBrief) return;
+    const isNyc = activeBrief.jurisdiction === 'NYC';
     const md = `# Property Tax Valuation Memorandum: ${activeBrief.propertyName}
-Jurisdiction: ${activeBrief.jurisdiction} | Parcel: ${activeProperty.parcelId}
-Roll Full Market Value (100%): ${formatCurrency(activeProperty.assessedValue)} [${activeProvenance.rollValue}]
+Jurisdiction: ${activeBrief.jurisdiction} | Parcel: ${activeProperty.parcelId}${activeProperty.localClassCode ? ` | Class: ${activeProperty.localClassCode}` : ''}
+Roll Full Market Value (100%): ${formatCurrency(activeProperty.assessedValue)} [${activeProvenance.rollValue}]${activeProperty.rollStage ? ` (${activeProperty.rollStage.toUpperCase()} roll)` : ''}
 Statutory Assessed Value (${ratioPct}%): ${formatCurrency(avm.statutoryAssessedValue)}
-Recommendation: ${avm.recommendation}
+${isNyc && (activeProperty.billableAssessedValue ?? 0) > 0 ? `Billable (Transitional) Assessed Value: ${formatCurrency(activeProperty.billableAssessedValue ?? 0)} | Current Annual Tax: ${formatCurrency(avm.currentAnnualTax)}\n` : ''}Recommendation: ${avm.recommendation}
 Blended AVM Fair Value: ${avm.blendedAvmValue !== null ? formatCurrency(avm.blendedAvmValue) : 'Screening Only (NOI Missing)'}
 Indicated Value Reduction: ${formatCurrency(activeBrief.indicatedReduction)}
-Estimated Annual Tax Savings: ${formatCurrency(activeBrief.estimatedTaxSavings)}
+Estimated Annual Tax Savings${isNyc ? ' (once phased in)' : ''}: ${formatCurrency(activeBrief.estimatedTaxSavings)}${isNyc ? ' (Note: first-year savings will be lower due to NYC transitional AV phase-in.)' : ''}
+Fee Schedule: Deposit ${formatCurrency(activeProperty.evidenceFee)} | Credited ${formatCurrency(avm.depositCredited)} | Balance Due ${formatCurrency(avm.balanceDueAfterDeposit)} | Total Contingency Fee ${formatCurrency(avm.contingencyFeeAmount)} | Net CFO Savings ${formatCurrency(avm.netCfoSavings)}
 
 ## Executive Summary
 ${activeBrief.executiveSummary}
@@ -635,7 +646,9 @@ ${activeBrief.riskFlags.map((r) => `- ${r}`).join('\n')}
                         : 'text-[#475569]'
                   }
                 >
-                  {isHold ? 'HOLD ($0 filing savings)' : `Saves ${formatCurrency(avm.grossAnnualTaxSavings)}/yr`}
+                  {isHold
+                    ? 'HOLD ($0 filing savings)'
+                    : `Saves ${formatCurrency(avm.grossAnnualTaxSavings)}/yr${activeProperty.jurisdiction === 'NYC' ? ' once phased in' : ''}`}
                 </strong>
               </>
             ) : (
@@ -829,7 +842,7 @@ ${activeBrief.riskFlags.map((r) => `- ${r}`).join('\n')}
                   >
                     {avm.blendedAvmValue !== null
                       ? avm.grossAnnualTaxSavings > 0
-                        ? `Saves ${formatCurrency(avm.grossAnnualTaxSavings)}/yr`
+                        ? `Saves ${formatCurrency(avm.grossAnnualTaxSavings)}/yr${activeProperty.jurisdiction === 'NYC' ? ' (once phased in)' : ''}`
                         : 'No reduction ($0)'
                       : 'No valuation yet'}
                   </p>
@@ -837,44 +850,90 @@ ${activeBrief.riskFlags.map((r) => `- ${r}`).join('\n')}
               </div>
 
               {/* Explicit Full Market Value vs Statutory Assessed Value Footer */}
-              <div className="px-5 py-3 border-t border-[#E2E8F0] bg-[#F8FAFC] flex flex-wrap items-center justify-between gap-3 text-xs">
-                <div className="flex flex-wrap items-center gap-4 font-mono tabular-nums">
-                  <span>
-                    <span className="text-[#64748B]">Roll FMV (100%): </span>
-                    <strong className="text-[#0F172A]">
-                      {formatCurrency(activeProperty.assessedValue)}
-                    </strong>
-                  </span>
-                  <span>
-                    <span className="text-[#64748B]">Statutory Assessed ({ratioPct}%): </span>
-                    <strong className="text-[#475569]">
-                      {formatCurrency(avm.statutoryAssessedValue)}
-                    </strong>
-                  </span>
-                  <span>
-                    <span className="text-[#64748B]">Variance: </span>
-                    {avm.overAssessmentPct !== null ? (
-                      <strong
-                        className={
-                          avm.overAssessmentPct >= 8.5
-                            ? 'text-[#DC2626]'
-                            : avm.overAssessmentPct <= 0
-                              ? 'text-[#16A34A]'
-                              : 'text-[#D97706]'
-                        }
-                      >
-                        {avm.overAssessmentPct > 0
-                          ? `+${avm.overAssessmentPct}% over`
-                          : `${avm.overAssessmentPct}% (fair/under)`}
+              <div className="px-5 py-3 border-t border-[#E2E8F0] bg-[#F8FAFC] space-y-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-4 font-mono tabular-nums">
+                    <span>
+                      <span className="text-[#64748B]">Roll FMV (100%): </span>
+                      <strong className="text-[#0F172A]">
+                        {formatCurrency(activeProperty.assessedValue)}
                       </strong>
-                    ) : (
-                      <strong className="text-[#64748B]">N/A</strong>
-                    )}
+                      {activeProperty.rollStage && (
+                        <span className="ml-1.5 text-[10px] uppercase text-[#475569]">
+                          [{activeProperty.rollStage} roll]
+                        </span>
+                      )}
+                    </span>
+                    <span>
+                      <span className="text-[#64748B]">Statutory AV ({ratioPct}%): </span>
+                      <strong className="text-[#475569]">
+                        {formatCurrency(avm.statutoryAssessedValue)}
+                      </strong>
+                    </span>
+                    {activeProperty.jurisdiction === 'NYC' &&
+                      (activeProperty.billableAssessedValue ?? 0) > 0 && (
+                        <span>
+                          <span className="text-[#64748B]">Billable AV: </span>
+                          <strong className="text-[#0F172A]">
+                            {formatCurrency(activeProperty.billableAssessedValue ?? 0)}
+                          </strong>
+                          <span className="text-[#64748B]">
+                            {' '}
+                            (Tax {formatCurrency(avm.currentAnnualTax)})
+                          </span>
+                        </span>
+                      )}
+                    <span>
+                      <span className="text-[#64748B]">Variance: </span>
+                      {avm.overAssessmentPct !== null ? (
+                        <strong
+                          className={
+                            avm.overAssessmentPct >= 8.5
+                              ? 'text-[#DC2626]'
+                              : avm.overAssessmentPct <= 0
+                                ? 'text-[#16A34A]'
+                                : 'text-[#D97706]'
+                          }
+                        >
+                          {avm.overAssessmentPct > 0
+                            ? `+${avm.overAssessmentPct}% over`
+                            : `${avm.overAssessmentPct}% (fair/under)`}
+                        </strong>
+                      ) : (
+                        <strong className="text-[#64748B]">N/A</strong>
+                      )}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-[#E2E8F0]/80 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-[#475569]">
+                  <span>
+                    Fee ({activeProperty.contingencyFeePct}%):{' '}
+                    <strong className="text-[#0F172A]">
+                      {formatCurrency(avm.contingencyFeeAmount)}
+                    </strong>{' '}
+                    · Deposit {formatCurrency(activeProperty.evidenceFee)} · Credited{' '}
+                    <strong className="text-[#16A34A]">
+                      {formatCurrency(avm.depositCredited)}
+                    </strong>{' '}
+                    · Balance Due{' '}
+                    <strong className="text-[#0F172A]">
+                      {formatCurrency(avm.balanceDueAfterDeposit)}
+                    </strong>
+                  </span>
+                  <span>
+                    Net CFO{activeProperty.jurisdiction === 'NYC' ? ' (once phased in)' : ''}:{' '}
+                    <strong className="text-[#0F172A]">{formatCurrency(avm.netCfoSavings)}</strong>
                   </span>
                 </div>
-                <span className="text-[#64748B] font-mono tabular-nums">
-                  Net CFO Yr-1: <strong className="text-[#0F172A]">{formatCurrency(avm.netCfoSavings)}</strong>
-                </span>
+
+                {activeProperty.jurisdiction === 'NYC' && avm.grossAnnualTaxSavings > 0 && (
+                  <p className="text-[11px] text-[#64748B] font-sans">
+                    NYC savings reflect fully phased statutory AV reduction (once phased in).
+                    First-year savings will be lower because NYC phases in commercial assessment
+                    changes over 5 years via transitional assessed value.
+                  </p>
+                )}
               </div>
             </div>
 
@@ -1342,6 +1401,7 @@ ${activeBrief.riskFlags.map((r) => `- ${r}`).join('\n')}
                                 {comp.parcelId ?? comp.id}
                                 {comp.yearBuilt ? ` · Built ${comp.yearBuilt}` : ''}
                                 {comp.buildingClass ? ` · Cls ${comp.buildingClass}` : ''}
+                                {comp.rollStage ? ` · ${comp.rollStage.toUpperCase()} roll` : ''}
                               </p>
                             </td>
                             <td className="py-2.5 px-3 text-right text-[#475569]">

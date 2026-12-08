@@ -4,6 +4,13 @@ import type { Request, Response } from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, Type } from '@google/genai';
+import { getStatutoryAssessmentRatio, NYC_CLASS_TAX_RATES } from './src/lib/avmEngine.ts';
+import {
+  dedupeLatestNycRollRows,
+  extractBuildingClassPrefix,
+  filterNycPortfolioSales,
+  formatNycBbl,
+} from './src/lib/rollFilters.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -73,6 +80,7 @@ app.post('/api/avm/generate-brief', async (req: Request, res: Response) => {
     const valuationMode = String(valuation.valuationMode ?? 'screening_only');
     const recommendation = String(valuation.recommendation ?? 'Hold');
 
+    const isNyc = String(property.jurisdiction) === 'NYC';
     const prompt = `Draft an institutional commercial property tax valuation memorandum for a CRE CFO and local tax certiorari counsel.
 
 STRICT INTEGRITY & PROVENANCE RULES (NON-NEGOTIABLE):
@@ -84,26 +92,46 @@ STRICT INTEGRITY & PROVENANCE RULES (NON-NEGOTIABLE):
 6. Distinguish clearly between Roll Full Market Value (100% FMV) and Statutory Assessed Value (${Math.round(
       Number(valuation.statutoryAssessmentRatio ?? 1) * 100
     )}% statutory assessment ratio).
+${
+  isNyc
+    ? '7. NYC TRANSITIONAL PHASE-IN DISCLOSURE (MANDATORY): Label estimated NYC annual tax savings explicitly as "once phased in" (based on statutory 45% AV reduction x class nominal tax rate) and state plainly that first-year cash savings will be lower due to NYC RPTL §1805 5-year transitional assessment phase-in. Do NOT invent year-by-year transitional recalculations.'
+    : ''
+}
 
 PROPERTY PROFILE:
 - Name: ${String(property.name)}
 - Address: ${String(property.address)}
 - Parcel / Account ID: ${String(property.parcelId)}
 - Jurisdiction: ${String(property.jurisdiction)} (${String(property.submarket)})
-- Asset Class: ${String(property.assetClass)}
+- Asset Class: ${String(property.assetClass)}${property.localClassCode ? ` (Local Class Code: ${String(property.localClassCode)})` : ''}
 - Gross SF: ${Number(property.grossSqFt) > 0 ? `${Number(property.grossSqFt).toLocaleString()} SF` : 'Missing / Not on Roll'}
 - Year Built: ${Number(property.yearBuilt) >= 1800 ? Number(property.yearBuilt) : 'Missing / Not on Roll'}
 - Filing Deadline: ${String(property.filingDeadline)}
-- Roll Full Market Value (100%): $${Number(property.assessedValue).toLocaleString()}
+- Roll Full Market Value (100%): $${Number(property.assessedValue).toLocaleString()}${property.rollStage ? ` (${String(property.rollStage)} roll)` : ''}
 - Statutory Assessed Value (${Math.round(Number(valuation.statutoryAssessmentRatio ?? 1) * 100)}%): $${Number(
       valuation.statutoryAssessedValue ?? 0
     ).toLocaleString()}
+${
+  isNyc
+    ? `- NYC Billable (Transitional) Assessed Value: ${
+        Number(property.billableAssessedValue) > 0
+          ? `$${Number(property.billableAssessedValue).toLocaleString()}`
+          : 'Missing / Not on Roll'
+      }
+- NYC Class Nominal Tax Rate: ${
+        Number(property.nominalTaxRate) > 0
+          ? `${Number(property.nominalTaxRate).toFixed(3)}%`
+          : 'Missing'
+      }`
+    : ''
+}
 - Prior Year Roll FMV: ${
       Number(property.priorAssessedValue) > 0
         ? `$${Number(property.priorAssessedValue).toLocaleString()}`
         : 'Missing / Not on Roll'
     }
-- Effective Tax Rate on FMV: ${Number(property.effectiveTaxRate).toFixed(2)}%
+- Effective Tax Rate on FMV: ${Number(property.effectiveTaxRate).toFixed(3)}%
+- Current Annual Tax: $${Number(valuation.currentAnnualTax ?? 0).toLocaleString()}
 - Pre-Tax NOI: ${Number(property.noi) > 0 ? `$${Number(property.noi).toLocaleString()}` : 'Missing (Not Entered)'}
 - Market Cap Rate Assumption: ${Number(property.marketCapRate).toFixed(2)}% (Tax-Loaded Cap Rate: ${Number(
       valuation.taxLoadedCapRate ?? 0
@@ -141,8 +169,9 @@ DETERMINISTIC VALUATION OUTPUT:
         : 'None (Screening Only)'
     }
 - Indicated Value Reduction: $${Number(valuation.indicatedReduction ?? 0).toLocaleString()}
-- Gross Annual Tax Savings: $${Number(valuation.grossAnnualTaxSavings ?? 0).toLocaleString()}
-- Net Year-1 CFO Recovery: $${Number(valuation.netCfoSavings ?? 0).toLocaleString()}
+- Gross Annual Tax Savings${isNyc ? ' (once phased in; first-year savings will be lower)' : ''}: $${Number(valuation.grossAnnualTaxSavings ?? 0).toLocaleString()}
+- Contingency Fee (${Number(property.contingencyFeePct ?? 0)}%): $${Number(valuation.contingencyFeeAmount ?? 0).toLocaleString()} (Upfront Deposit $${Number(property.evidenceFee ?? 0).toLocaleString()} · Deposit Credited $${Number(valuation.depositCredited ?? 0).toLocaleString()} · Balance Due $${Number(valuation.balanceDueAfterDeposit ?? 0).toLocaleString()})
+- Net CFO Recovery${isNyc ? ' (once phased in)' : ''}: $${Number(valuation.netCfoSavings ?? 0).toLocaleString()}
 
 EMPIRICAL OUTCOME DATA (REAL OBSERVED RECORDS ONLY — NULL IF UNAVAILABLE):
 ${JSON.stringify(empiricalBenchmarks ?? null, null, 2)}
@@ -536,9 +565,10 @@ function inferNycAssetClass(
 }
 
 function inferCookAssetClass(classCode: string): 'Office' | 'Multifamily' | 'Industrial' | 'Retail' {
-  const code = String(classCode || '');
+  const code = String(classCode || '').trim();
   if (code.startsWith('3') || code.startsWith('9')) return 'Multifamily';
   if (
+    code.startsWith('6') ||
     code.startsWith('593') ||
     code.startsWith('580') ||
     code.startsWith('587') ||
@@ -586,9 +616,12 @@ app.post('/api/scrape/nyc', async (req: Request, res: Response) => {
     }
 
     const params = new URLSearchParams({
+      $select:
+        'parid,boro,block,lot,year,period,housenum_lo,street_name,zip_code,owner,bldg_class,curtaxclass,curmkttot,curacttot,curtxbtot,pymkttot,gross_sqft,yrbuilt',
       $where: whereParts.join(' AND '),
-      $order: 'year DESC, curmkttot DESC',
-      $limit: String(rowLimit),
+      // Order by year DESC, period DESC so period '3' (Final Roll) precedes period '1' (Tentative Roll)
+      $order: 'year DESC, period DESC, curmkttot DESC',
+      $limit: String(Math.min(75, rowLimit * 3)),
     });
 
     const endpointUrl = `https://data.cityofnewyork.us/resource/8y4t-faws.json?${params.toString()}`;
@@ -604,21 +637,19 @@ app.post('/api/scrape/nyc', async (req: Request, res: Response) => {
       return;
     }
 
-    const rows = (await response.json()) as Array<Record<string, unknown>>;
-    const seenParcels = new Set<string>();
+    const rawRows = (await response.json()) as Array<Record<string, unknown>>;
+    const dedupedRows = dedupeLatestNycRollRows(rawRows);
     const records: Array<Record<string, unknown>> = [];
 
-    for (const row of rows) {
+    for (const row of dedupedRows) {
+      if (records.length >= rowLimit) break;
       const parid = String(row.parid ?? `${row.boro ?? '1'}-${row.block ?? '0'}-${row.lot ?? '0'}`);
-      if (seenParcels.has(parid)) continue;
-      seenParcels.add(parid);
-
       const boroName = NYC_BORO_MAP[String(row.boro ?? '1')] ?? 'Manhattan';
       const streetNum = String(row.housenum_lo ?? '').trim();
       const streetName = String(row.street_name ?? '').trim();
       const zip = String(row.zip_code ?? '').trim();
       const ownerName = String(row.owner ?? '').trim();
-      const bldgClass = String(row.bldg_class ?? '').trim() || 'Unknown';
+      const bldgClass = String(row.bldg_class ?? '').trim();
       const assetClass = inferNycAssetClass(bldgClass, taxClass);
 
       const curMkt = Math.round(Number(row.curmkttot) || 0);
@@ -626,6 +657,10 @@ app.post('/api/scrape/nyc', async (req: Request, res: Response) => {
 
       const curActTot = Math.round(Number(row.curacttot) || 0);
       const statutoryAssessedValue = curActTot > 0 ? curActTot : Math.round(curMkt * 0.45);
+
+      // NYC RPTL §1805: read billable (transitional) assessed value from curtxbtot (0 = missing)
+      const rawBillableAv = Math.round(Number(row.curtxbtot) || 0);
+      const billableAssessedValue = rawBillableAv > 0 ? rawBillableAv : 0;
 
       // NEVER fabricate prior year value, gross SF, year built, NOI, vacancy, or expense ratio
       const rawPriorMkt = Math.round(Number(row.pymkttot) || 0);
@@ -637,8 +672,8 @@ app.post('/api/scrape/nyc', async (req: Request, res: Response) => {
       const rawYrBuilt = Math.round(Number(row.yrbuilt) || 0);
       const yearBuilt = rawYrBuilt >= 1800 && rawYrBuilt <= 2030 ? rawYrBuilt : 0;
 
-      // Published NYC effective tax rate approximation on Full Market Value (nominal rate * 45%)
-      const effectiveTaxRate = taxClass === '4' ? 4.78 : 3.25;
+      const nominalTaxRate = NYC_CLASS_TAX_RATES[taxClass];
+      const effectiveTaxRate = Number((nominalTaxRate * 0.45).toFixed(3));
       const defaultCapRate =
         assetClass === 'Office' ? 7.25 : assetClass === 'Retail' ? 6.85 : assetClass === 'Industrial' ? 6.25 : 5.5;
 
@@ -649,22 +684,27 @@ app.post('/api/scrape/nyc', async (req: Request, res: Response) => {
         priorAssessedValue > 0
           ? `Observed YoY ${(((curMkt - priorAssessedValue) / priorAssessedValue) * 100).toFixed(1)}%`
           : 'Prior-year roll missing';
+      const stageLabel = row.rollStage === 'final' ? 'Final Roll' : 'Tentative Roll';
 
       records.push({
         sourceId: `nyc-${parid}`,
-        parcelId: `${row.boro ?? '1'}-${String(row.block ?? '').padStart(5, '0')}-${String(row.lot ?? '').padStart(4, '0')}`,
+        parcelId: formatNycBbl(row, '1'),
         name:
           address !== `Parcel ${parid}`
             ? `${address} (${ownerName ? ownerName.slice(0, 28) : boroName})`
             : `NYC Parcel ${parid}`,
         address: formattedAddress,
         jurisdiction: 'NYC',
-        submarket: `${boroName} · Class ${taxClass} (${bldgClass})`,
+        submarket: `${boroName} · Class ${taxClass} (${bldgClass || 'Unknown'})`,
         assetClass,
         grossSqFt,
         yearBuilt,
         assessedValue: curMkt,
         statutoryAssessedValue,
+        billableAssessedValue,
+        nominalTaxRate,
+        localClassCode: bldgClass || undefined,
+        rollStage: row.rollStage,
         priorAssessedValue,
         effectiveTaxRate,
         // Public tax rolls do not disclose private NOI, vacancy, or OpEx -> explicitly 0 (Missing)
@@ -674,13 +714,16 @@ app.post('/api/scrape/nyc', async (req: Request, res: Response) => {
         expenseRatio: 0,
         ownerName: ownerName || 'Not Listed on Roll',
         taxYear: String(row.year ?? ''),
-        rawSignal: `DOF Roll ${String(row.year ?? '')} · Class ${taxClass} (${bldgClass}) · ${yoyLabel}`,
+        rawSignal: `DOF ${String(row.year ?? '')} ${stageLabel} · Class ${taxClass} (${bldgClass || 'Unknown'}) · ${yoyLabel}`,
         sourceName: 'NYC Open Data — DOF Property Valuation (8y4t-faws)',
         sourceUrl:
           'https://data.cityofnewyork.us/City-Government/Property-Valuation-and-Assessment-Data-Tax-Classes/8y4t-faws',
         dataProvenance: {
           rollValue: 'observed',
           priorRollValue: priorAssessedValue > 0 ? 'observed' : 'missing',
+          billableAssessedValue: billableAssessedValue > 0 ? 'observed' : 'missing',
+          nominalTaxRate: 'estimated',
+          localClassCode: bldgClass ? 'observed' : 'missing',
           grossSqFt: grossSqFt > 0 ? 'observed' : 'missing',
           yearBuilt: yearBuilt >= 1800 ? 'observed' : 'missing',
           noi: 'missing',
@@ -764,9 +807,11 @@ app.post('/api/scrape/cook-county', async (req: Request, res: Response) => {
       if (!pinDash || seenPins.has(pinDash)) continue;
       seenPins.add(pinDash);
 
-      const classCode = String(row.class ?? '').trim() || '591';
+      const rawClassCode = String(row.class ?? '').trim();
+      const classCode = rawClassCode || '591';
       const assetClass = inferCookAssetClass(classCode);
-      const ratioMultiplier = assetClass === 'Multifamily' ? 10 : 4;
+      const statutoryRatio = getStatutoryAssessmentRatio('Cook County', assetClass, rawClassCode || undefined);
+      const ratioMultiplier = Math.round(1 / statutoryRatio);
 
       const assessorVal = Math.round(Number(row.assessor_totalvalue) || 0);
       const borVal = Math.round(Number(row.bor_totalvalue) || assessorVal);
@@ -803,11 +848,14 @@ app.post('/api/scrape/cook-county', async (req: Request, res: Response) => {
         jurisdiction: 'Cook County',
         submarket: `Township ${twpCode || 'N/A'} · Class ${classCode}`,
         assetClass,
+        localClassCode: rawClassCode || undefined,
         // Cook BOR 7pny-nedm does NOT publish gross SF, year built, prior year FMV, or private NOI
         grossSqFt: 0,
         yearBuilt: 0,
         assessedValue: impliedMarketValue,
         statutoryAssessedValue: assessorVal,
+        billableAssessedValue: 0,
+        nominalTaxRate: 0,
         priorAssessedValue: 0,
         effectiveTaxRate: 5.05,
         noi: 0,
@@ -819,13 +867,16 @@ app.post('/api/scrape/cook-county', async (req: Request, res: Response) => {
         taxYear,
         borResult: resultStatus,
         realizedReduction: grantedReductionMkt,
-        rawSignal: `BOR ${taxYear}: ${resultStatus} · Assessor Assessed $${assessorVal.toLocaleString()} -> BOR $${borVal.toLocaleString()} (${reductionPct}% cut)`,
+        rawSignal: `BOR ${taxYear}: ${resultStatus} · Class ${classCode} (${Math.round(statutoryRatio * 100)}%) · Assessor Assessed $${assessorVal.toLocaleString()} -> BOR $${borVal.toLocaleString()} (${reductionPct}% cut)`,
         sourceName: 'Cook County Open Data — BOR Appeal Decisions (7pny-nedm)',
         sourceUrl:
           'https://datacatalog.cookcountyil.gov/Property-Taxation/Board-of-Review-Appeal-Decision-History/7pny-nedm',
         dataProvenance: {
           rollValue: 'observed',
           priorRollValue: 'missing',
+          billableAssessedValue: 'missing',
+          nominalTaxRate: 'missing',
+          localClassCode: rawClassCode ? 'observed' : 'missing',
           grossSqFt: 'missing',
           yearBuilt: 'missing',
           noi: 'missing',
@@ -978,6 +1029,18 @@ app.post('/api/comps/discover', async (req: Request, res: Response) => {
     const subjectParcelId = String(body.parcelId ?? '');
 
     if (jurisdiction === 'NYC') {
+      const buildingClass = String(body.buildingClass ?? body.localClassCode ?? '').trim();
+      const classPrefix = extractBuildingClassPrefix(buildingClass);
+      if (!classPrefix) {
+        res.json({
+          source: 'NYC Open Data — DOF Observed Assessment Roll Peers (8y4t-faws)',
+          comps: [],
+          note: 'Subject NYC building class (e.g., O4, O6, K4, E1) is required to match comparable building types and prevent comparing offices with garages or hotels. No mixed-type peers were returned.',
+          citations: [],
+        });
+        return;
+      }
+
       const boroCode = submarket.toLowerCase().includes('brooklyn')
         ? '3'
         : submarket.toLowerCase().includes('queens')
@@ -989,10 +1052,31 @@ app.post('/api/comps/discover', async (req: Request, res: Response) => {
       const minVal = Math.round(assessedValue * 0.45);
       const maxVal = Math.round(assessedValue * 1.55);
 
+      const requestedTaxYear = sanitizeSoqlString(String(body.taxYear ?? ''));
+      const requestedRollStage =
+        body.rollStage === 'final' || body.rollStage === 'tentative' ? body.rollStage : null;
+
+      const whereParts = [
+        `boro='${boroCode}'`,
+        `curtaxclass='${taxClass}'`,
+        `upper(bldg_class) like '${classPrefix}%'`,
+        `curmkttot >= ${minVal}`,
+        `curmkttot <= ${maxVal}`,
+        `gross_sqft > 10000`,
+      ];
+      if (requestedTaxYear) {
+        whereParts.push(`year='${requestedTaxYear}'`);
+      }
+      if (requestedRollStage) {
+        whereParts.push(`period='${requestedRollStage === 'final' ? '3' : '1'}'`);
+      }
+
       const params = new URLSearchParams({
-        $where: `boro='${boroCode}' AND curtaxclass='${taxClass}' AND curmkttot >= ${minVal} AND curmkttot <= ${maxVal} AND gross_sqft > 10000`,
-        $order: 'year DESC, curmkttot ASC',
-        $limit: '18',
+        $select:
+          'parid,boro,block,lot,year,period,housenum_lo,street_name,bldg_class,curmkttot,gross_sqft,yrbuilt',
+        $where: whereParts.join(' AND '),
+        $order: 'year DESC, period DESC, curmkttot ASC',
+        $limit: '40',
       });
       const url = `https://data.cityofnewyork.us/resource/8y4t-faws.json?${params.toString()}`;
       const resp = await fetch(url, {
@@ -1001,16 +1085,23 @@ app.post('/api/comps/discover', async (req: Request, res: Response) => {
       if (!resp.ok) {
         throw new Error(`NYC DOF peer assessment lookup failed with HTTP ${resp.status}`);
       }
-      const rows = (await resp.json()) as Array<Record<string, unknown>>;
-      const seen = new Set<string>();
+      const rawRows = (await resp.json()) as Array<Record<string, unknown>>;
+      const deduped = dedupeLatestNycRollRows(rawRows);
+
+      // Enforce single consistent year and roll stage (matching subject if supplied, else latest observed)
+      const targetYear = requestedTaxYear || String(deduped[0]?.year ?? '');
+      const targetStage = requestedRollStage || deduped[0]?.rollStage || 'final';
+
       const comps: Array<Record<string, unknown>> = [];
 
-      for (const row of rows) {
-        const bbl = `${row.boro ?? boroCode}-${String(row.block ?? '').padStart(5, '0')}-${String(
-          row.lot ?? ''
-        ).padStart(4, '0')}`;
-        if (bbl === subjectParcelId || seen.has(bbl)) continue;
-        seen.add(bbl);
+      for (const row of deduped) {
+        const bbl = formatNycBbl(row, boroCode);
+        if (bbl === subjectParcelId) continue;
+
+        const rowBldgClass = String(row.bldg_class ?? '').trim().toUpperCase();
+        if (!rowBldgClass.startsWith(classPrefix)) continue;
+        if (targetYear && String(row.year ?? '') !== targetYear) continue;
+        if (row.rollStage !== targetStage) continue;
 
         const mkt = Math.round(Number(row.curmkttot) || 0);
         const sf = Math.round(Number(row.gross_sqft) || 0);
@@ -1035,17 +1126,20 @@ app.post('/api/comps/discover', async (req: Request, res: Response) => {
           assessedPerSqFt: rollPsf,
           salePricePerSqFt: null,
           capRate: null,
-          buildingClass: String(row.bldg_class ?? '').trim() || undefined,
+          buildingClass: rowBldgClass,
+          localClassCode: rowBldgClass,
+          rollStage: row.rollStage,
+          taxYear: String(row.year ?? ''),
           yearBuilt: yrBuiltRaw >= 1800 && yrBuiltRaw <= 2030 ? yrBuiltRaw : null,
           adjustmentPct: 0,
-          sourceLabel: 'NYC DOF Roll (8y4t-faws)',
+          sourceLabel: `NYC DOF ${String(row.year ?? '')} ${row.rollStage === 'final' ? 'Final' : 'Tentative'} (8y4t-faws)`,
           provenance: 'observed',
         });
         if (comps.length >= 6) break;
       }
 
       res.json({
-        source: 'NYC Open Data — DOF Observed Assessment Roll Peers (8y4t-faws)',
+        source: `NYC Open Data — DOF Observed Assessment Roll Peers (${classPrefix}-class · ${targetYear || 'Latest'} ${targetStage})`,
         comps,
         citations: [
           {
@@ -1058,9 +1152,15 @@ app.post('/api/comps/discover', async (req: Request, res: Response) => {
     }
 
     if (jurisdiction === 'Cook County') {
-      const ratioMultiplier = assetClass === 'Multifamily' ? 10 : 4;
-      const minAssessed = Math.max(150_000, Math.round((assessedValue / ratioMultiplier) * 0.4));
-      const maxAssessed = Math.round((assessedValue / ratioMultiplier) * 1.6);
+      const subjectClassCode = String(body.localClassCode ?? body.buildingClass ?? '').trim() || undefined;
+      const subjectAssetClass =
+        assetClass === 'Multifamily' || assetClass === 'Industrial' || assetClass === 'Retail'
+          ? assetClass
+          : 'Office';
+      const subjectRatio = getStatutoryAssessmentRatio('Cook County', subjectAssetClass, subjectClassCode);
+      const subjectMultiplier = Math.round(1 / subjectRatio);
+      const minAssessed = Math.max(150_000, Math.round((assessedValue / subjectMultiplier) * 0.4));
+      const maxAssessed = Math.round((assessedValue / subjectMultiplier) * 1.6);
 
       const params = new URLSearchParams({
         $where: `majorclass='Commercial and Industrial' AND result='Decrease' AND assessor_totalvalue >= ${minAssessed} AND assessor_totalvalue <= ${maxAssessed}`,
@@ -1083,15 +1183,19 @@ app.post('/api/comps/discover', async (req: Request, res: Response) => {
         if (!pin || pin === subjectParcelId || seen.has(pin)) continue;
         seen.add(pin);
 
-        const assessorFmv = Math.round((Number(row.assessor_totalvalue) || 0) * ratioMultiplier);
-        const borFmv = Math.round((Number(row.bor_totalvalue) || 0) * ratioMultiplier);
+        const classCode = String(row.class ?? '').trim() || '591';
+        const peerAssetClass = inferCookAssetClass(classCode);
+        const peerRatio = getStatutoryAssessmentRatio('Cook County', peerAssetClass, classCode);
+        const peerMultiplier = Math.round(1 / peerRatio);
+
+        const assessorFmv = Math.round((Number(row.assessor_totalvalue) || 0) * peerMultiplier);
+        const borFmv = Math.round((Number(row.bor_totalvalue) || 0) * peerMultiplier);
         if (assessorFmv <= 0 || borFmv <= 0) continue;
 
         const borCutPct = Number((((assessorFmv - borFmv) / assessorFmv) * 100).toFixed(1));
         const appellantState = String(row.appellant_state ?? '').trim().toUpperCase();
         const street = String(row.appellant_address ?? '').trim();
         const city = String(row.appellant_city ?? 'Chicago').trim();
-        const classCode = String(row.class ?? '591');
         const twpCode = String(row.township_code ?? '');
         const peerAddress =
           appellantState === 'IL' && street
@@ -1114,6 +1218,7 @@ app.post('/api/comps/discover', async (req: Request, res: Response) => {
           salePricePerSqFt: null,
           capRate: null,
           buildingClass: classCode,
+          localClassCode: classCode,
           yearBuilt: null,
           adjustmentPct: 0,
           sourceLabel: 'Cook County BOR Decisions (7pny-nedm)',
@@ -1159,10 +1264,24 @@ app.post('/api/sales/discover', async (req: Request, res: Response) => {
       res.json({
         source: `${jurisdiction} Verified Deed Sales`,
         sales: [],
+        droppedPortfolioCount: 0,
         note:
           jurisdiction === 'Texas'
             ? 'Texas is a non-disclosure state — recorded deed prices are not published in public CAD rolls. Enter verified CoStar / closing statement sales manually.'
             : 'Cook County Recorder deed sales bulk feed is not yet connected. Enter verified arm’s-length commercial sales manually.',
+        citations: [],
+      });
+      return;
+    }
+
+    const buildingClass = String(body.buildingClass ?? body.localClassCode ?? '').trim();
+    const classPrefix = extractBuildingClassPrefix(buildingClass);
+    if (!classPrefix) {
+      res.json({
+        source: 'NYC Open Data — DOF Annualized / Rolling Deed Sales (usep-8jbt)',
+        sales: [],
+        droppedPortfolioCount: 0,
+        note: 'Subject NYC building class (e.g., O4, O6, K4) is required to filter recorded deed sales to matching building types. No mixed-type sales were returned.',
         citations: [],
       });
       return;
@@ -1179,10 +1298,12 @@ app.post('/api/sales/discover', async (req: Request, res: Response) => {
     const minPrice = Math.max(2_000_000, Math.round(assessedValue * 0.25));
     const maxPrice = Math.round(assessedValue * 2.5);
 
+    // Fetch a wider window (60 rows) so multi-BBL portfolio sales sharing identical (sale_price, sale_date)
+    // can be detected and excluded before selecting up to 6 clean comparable sales.
     const params = new URLSearchParams({
-      $where: `borough='${boroCode}' AND tax_class_at_time_of_sale='${taxClass}' AND sale_price >= ${minPrice} AND sale_price <= ${maxPrice} AND gross_square_feet > 5000`,
+      $where: `borough='${boroCode}' AND tax_class_at_time_of_sale='${taxClass}' AND upper(building_class_at_time_of) like '${classPrefix}%' AND sale_price >= ${minPrice} AND sale_price <= ${maxPrice} AND gross_square_feet > 5000`,
       $order: 'sale_date DESC',
-      $limit: '15',
+      $limit: '60',
     });
 
     const url = `https://data.cityofnewyork.us/resource/usep-8jbt.json?${params.toString()}`;
@@ -1195,52 +1316,48 @@ app.post('/api/sales/discover', async (req: Request, res: Response) => {
     }
 
     const rows = (await resp.json()) as Array<Record<string, unknown>>;
-    const seen = new Set<string>();
-    const sales: Array<Record<string, unknown>> = [];
+    const { sales: cleanSales, droppedPortfolioCount } = filterNycPortfolioSales(
+      rows,
+      classPrefix,
+      boroCode
+    );
 
-    for (const row of rows) {
-      const bbl = `${row.borough ?? boroCode}-${String(row.block ?? '').padStart(5, '0')}-${String(
-        row.lot ?? ''
-      ).padStart(4, '0')}`;
-      const saleDateRaw = String(row.sale_date ?? '').slice(0, 10);
-      const key = `${bbl}-${saleDateRaw}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-
-      const salePrice = Math.round(Number(String(row.sale_price ?? '0').replace(/,/g, '')) || 0);
-      const grossSqFt = Math.round(
-        Number(String(row.gross_square_feet ?? '0').replace(/,/g, '')) || 0
-      );
-      if (salePrice <= 0 || grossSqFt <= 0) continue;
-
-      const salePricePerSqFt = Math.round(salePrice / grossSqFt);
-      const yrRaw = Math.round(Number(row.year_built) || 0);
-
-      sales.push({
-        id: `nyc-sale-${bbl}-${saleDateRaw}`,
+    const sales = cleanSales.slice(0, 6).map((item) => {
+      const yrRaw = Math.round(Number(item.row.year_built) || 0);
+      return {
+        id: `nyc-sale-${item.bbl}-${item.saleDate}`,
         kind: 'verified_sale',
-        parcelId: bbl,
-        address: String(row.address ?? `BBL ${bbl}`).trim(),
-        neighborhood: String(row.neighborhood ?? NYC_BORO_MAP[boroCode] ?? '').trim(),
+        parcelId: item.bbl,
+        address: String(item.row.address ?? `BBL ${item.bbl}`).trim(),
+        neighborhood: String(item.row.neighborhood ?? NYC_BORO_MAP[boroCode] ?? '').trim(),
         distanceMiles: null,
-        grossSqFt,
-        salePrice,
-        salePricePerSqFt,
-        saleDate: saleDateRaw || 'Recorded',
+        grossSqFt: item.grossSqFt,
+        salePrice: item.salePrice,
+        salePricePerSqFt: item.salePricePerSqFt,
+        saleDate: item.saleDate || 'Recorded',
         assessedPerSqFt: null,
-        buildingClass: String(row.building_class_at_time_of ?? '').trim() || undefined,
+        buildingClass: item.buildingClass || undefined,
+        localClassCode: item.buildingClass || undefined,
         capRate: null,
         yearBuilt: yrRaw >= 1800 && yrRaw <= 2030 ? yrRaw : null,
         adjustmentPct: 0,
         sourceLabel: 'NYC DOF Rolling Sales (usep-8jbt)',
         provenance: 'observed',
-      });
-      if (sales.length >= 6) break;
-    }
+      };
+    });
+
+    const note =
+      droppedPortfolioCount > 0
+        ? `Matched building class prefix "${classPrefix}". Dropped ${droppedPortfolioCount} multi-parcel portfolio sale ${
+            droppedPortfolioCount === 1 ? 'row' : 'rows'
+          } (identical sale price & date across multiple BBLs) to prevent inflated $/SF.`
+        : `Matched building class prefix "${classPrefix}". 0 multi-parcel portfolio sale rows dropped.`;
 
     res.json({
-      source: 'NYC Open Data — DOF Annualized / Rolling Deed Sales (usep-8jbt)',
+      source: `NYC Open Data — DOF Annualized / Rolling Deed Sales (${classPrefix}-class · usep-8jbt)`,
       sales,
+      droppedPortfolioCount,
+      note,
       citations: [
         {
           title: 'NYC DOF Citywide Annualized Calendar Sales (usep-8jbt)',

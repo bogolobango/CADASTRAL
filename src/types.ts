@@ -7,6 +7,9 @@ export type DataProvenance = 'observed' | 'user_entered' | 'estimated' | 'missin
 export interface PropertyProvenance {
   rollValue: DataProvenance;
   priorRollValue: DataProvenance;
+  billableAssessedValue?: DataProvenance;
+  nominalTaxRate?: DataProvenance;
+  localClassCode?: DataProvenance;
   grossSqFt: DataProvenance;
   yearBuilt: DataProvenance;
   noi: DataProvenance;
@@ -36,6 +39,9 @@ export interface CompPeer {
   /** Observed Cook County BOR granted reduction % */
   borReductionPct?: number | null;
   buildingClass?: string;
+  localClassCode?: string;
+  rollStage?: 'final' | 'tentative';
+  taxYear?: string;
   capRate?: number | null;
   yearBuilt?: number | null;
   adjustmentPct?: number;
@@ -60,6 +66,16 @@ export interface PropertyAsset {
   assessedValue: number;
   /** Prior year Roll Full Market Value; 0 indicates missing on public roll */
   priorAssessedValue: number;
+  /** NYC DOF billable (transitional) assessed value (curtxbtot); 0 indicates missing */
+  billableAssessedValue?: number;
+  /** Published nominal class tax rate in % (e.g. 10.762 for NYC Class 4); 0 indicates missing */
+  nominalTaxRate?: number;
+  /** Jurisdiction-native class code (e.g. NYC 'O5' building class or Cook County '593'/'663') */
+  localClassCode?: string;
+  /** Municipal roll publication stage when observed from public roll (NYC period '3' = final, '1' = tentative) */
+  rollStage?: 'final' | 'tentative';
+  /** Tax roll year (e.g. '2027') when observed from public roll */
+  taxYear?: string;
   /** Effective annual property tax rate as % of Full Market Value (nominal rate * statutory assessment ratio) */
   effectiveTaxRate: number;
   /** Pre-Tax Net Operating Income (before real estate taxes); 0 indicates no T12/RPIE income entered yet */
@@ -124,6 +140,10 @@ export interface AvmCalculation {
   modeledAnnualTax: number;
   grossAnnualTaxSavings: number;
   contingencyFeeAmount: number;
+  /** Upfront evidence deposit credited against contingency fee: min(evidenceFee, contingencyFeeAmount) */
+  depositCredited: number;
+  /** Remaining contingency fee due after crediting the upfront deposit */
+  balanceDueAfterDeposit: number;
   netCfoSavings: number;
   impliedEquityLift: number;
   recommendation: AppealRecommendation;
@@ -223,6 +243,14 @@ export interface ScrapedRollRecord {
   statutoryAssessedValue: number;
   /** Observed Prior Year Roll FMV (0 if missing on roll) */
   priorAssessedValue: number;
+  /** Observed NYC billable (transitional) assessed value (curtxbtot); 0 if missing */
+  billableAssessedValue?: number;
+  /** Published class nominal tax rate in % (e.g. 10.762 for NYC Class 4) */
+  nominalTaxRate?: number;
+  /** Observed local class code (NYC bldg_class or Cook County class) */
+  localClassCode?: string;
+  /** NYC DOF roll stage: period '3' = final, period '1' = tentative */
+  rollStage?: 'final' | 'tentative';
   effectiveTaxRate: number;
   /** Always 0 on public roll scrape (public rolls do not disclose private NOI) */
   noi: number;
