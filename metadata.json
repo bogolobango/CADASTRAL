@@ -1,0 +1,6 @@
+{
+  "name": "Cadastral",
+  "description": "Enterprise commercial property tax appeal, advanced assessment analytics, and automated valuation model (AVM) reporting platform for NYC, Cook County, and Texas CRE portfolios.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

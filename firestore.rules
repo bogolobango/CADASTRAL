@@ -1,0 +1,242 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function hasValidParentWorkspace(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserWorkspace(data, userId) {
+      return data.keys().hasAll(['ownerId', 'displayName', 'organization', 'seededBenchmark', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'displayName', 'organization', 'seededBenchmark', 'createdAt', 'updatedAt']) &&
+        data.ownerId is string && isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.organization is string && data.organization.size() >= 1 && data.organization.size() <= 120 &&
+        data.seededBenchmark is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidJurisdiction(val) {
+      return val in ['NYC', 'Cook County', 'Texas'];
+    }
+
+    function isValidAssetClass(val) {
+      return val in ['Office', 'Multifamily', 'Industrial', 'Retail'];
+    }
+
+    function isValidAppealStage(val) {
+      return val in ['Scan', 'Evidence Ready', 'Attorney Review', 'Filed', 'Decided'];
+    }
+
+    function isValidCompsList(listVal) {
+      return listVal is list &&
+        listVal.size() <= 8 &&
+        (listVal.size() == 0 || listVal[0] is map);
+    }
+
+    function isValidStringArray(listVal, maxItems) {
+      return listVal is list &&
+        listVal.size() <= maxItems &&
+        (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 400));
+    }
+
+    function isValidPropertyAsset(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'parcelId', 'name', 'address', 'jurisdiction', 'submarket',
+          'assetClass', 'grossSqFt', 'yearBuilt', 'assessedValue', 'priorAssessedValue',
+          'effectiveTaxRate', 'noi', 'marketCapRate', 'vacancyRate', 'expenseRatio',
+          'weightIncome', 'weightComps', 'weightEquity', 'contingencyFeePct', 'evidenceFee',
+          'appealStage', 'assignedCounsel', 'filingDeadline', 'primaryArgument',
+          'realizedReduction', 'compsSummary', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'parcelId', 'name', 'address', 'jurisdiction', 'submarket',
+          'assetClass', 'grossSqFt', 'yearBuilt', 'assessedValue', 'priorAssessedValue',
+          'effectiveTaxRate', 'noi', 'marketCapRate', 'vacancyRate', 'expenseRatio',
+          'weightIncome', 'weightComps', 'weightEquity', 'contingencyFeePct', 'evidenceFee',
+          'appealStage', 'assignedCounsel', 'filingDeadline', 'primaryArgument',
+          'realizedReduction', 'compsSummary', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId is string && isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.parcelId is string && data.parcelId.size() >= 1 && data.parcelId.size() <= 64 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 140 &&
+        data.address is string && data.address.size() >= 1 && data.address.size() <= 200 &&
+        data.jurisdiction is string && isValidJurisdiction(data.jurisdiction) &&
+        data.submarket is string && data.submarket.size() >= 1 && data.submarket.size() <= 80 &&
+        data.assetClass is string && isValidAssetClass(data.assetClass) &&
+        data.grossSqFt is number && data.grossSqFt > 0 && data.grossSqFt <= 50000000 &&
+        data.yearBuilt is int && data.yearBuilt >= 1800 && data.yearBuilt <= 2035 &&
+        data.assessedValue is number && data.assessedValue > 0 && data.assessedValue <= 50000000000 &&
+        data.priorAssessedValue is number && data.priorAssessedValue >= 0 && data.priorAssessedValue <= 50000000000 &&
+        data.effectiveTaxRate is number && data.effectiveTaxRate > 0 && data.effectiveTaxRate <= 25 &&
+        data.noi is number && data.noi >= 0 && data.noi <= 5000000000 &&
+        data.marketCapRate is number && data.marketCapRate >= 1 && data.marketCapRate <= 25 &&
+        data.vacancyRate is number && data.vacancyRate >= 0 && data.vacancyRate <= 100 &&
+        data.expenseRatio is number && data.expenseRatio >= 0 && data.expenseRatio <= 100 &&
+        data.weightIncome is number && data.weightIncome >= 0 && data.weightIncome <= 100 &&
+        data.weightComps is number && data.weightComps >= 0 && data.weightComps <= 100 &&
+        data.weightEquity is number && data.weightEquity >= 0 && data.weightEquity <= 100 &&
+        data.contingencyFeePct is number && data.contingencyFeePct >= 0 && data.contingencyFeePct <= 60 &&
+        data.evidenceFee is number && data.evidenceFee >= 0 && data.evidenceFee <= 50000 &&
+        data.appealStage is string && isValidAppealStage(data.appealStage) &&
+        data.assignedCounsel is string && data.assignedCounsel.size() <= 120 &&
+        data.filingDeadline is string && data.filingDeadline.size() >= 4 && data.filingDeadline.size() <= 24 &&
+        data.primaryArgument is string && data.primaryArgument.size() <= 80 &&
+        data.realizedReduction is number && data.realizedReduction >= 0 && data.realizedReduction <= 50000000000 &&
+        isValidCompsList(data.compsSummary) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAvmBrief(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'propertyId', 'propertyName', 'jurisdiction',
+          'modeledAvmValue', 'indicatedReduction', 'estimatedTaxSavings',
+          'executiveSummary', 'valuationReconciliation', 'recommendedArgument',
+          'statutoryCitations', 'hearingTalkingPoints', 'riskFlags', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'propertyId', 'propertyName', 'jurisdiction',
+          'modeledAvmValue', 'indicatedReduction', 'estimatedTaxSavings',
+          'executiveSummary', 'valuationReconciliation', 'recommendedArgument',
+          'statutoryCitations', 'hearingTalkingPoints', 'riskFlags', 'createdAt'
+        ]) &&
+        data.ownerId is string && isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.propertyId is string && isValidId(data.propertyId) &&
+        data.propertyName is string && data.propertyName.size() >= 1 && data.propertyName.size() <= 140 &&
+        data.jurisdiction is string && isValidJurisdiction(data.jurisdiction) &&
+        data.modeledAvmValue is number && data.modeledAvmValue >= 0 &&
+        data.indicatedReduction is number && data.indicatedReduction >= 0 &&
+        data.estimatedTaxSavings is number && data.estimatedTaxSavings >= 0 &&
+        data.executiveSummary is string && data.executiveSummary.size() >= 1 && data.executiveSummary.size() <= 3000 &&
+        data.valuationReconciliation is string && data.valuationReconciliation.size() >= 1 && data.valuationReconciliation.size() <= 3000 &&
+        data.recommendedArgument is string && data.recommendedArgument.size() >= 1 && data.recommendedArgument.size() <= 1200 &&
+        isValidStringArray(data.statutoryCitations, 10) &&
+        isValidStringArray(data.hearingTalkingPoints, 10) &&
+        isValidStringArray(data.riskFlags, 10) &&
+        data.createdAt is timestamp;
+    }
+
+    // --- Collection: User Workspaces ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserWorkspace(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserWorkspace(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly(['organization', 'displayName', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['seededBenchmark', 'updatedAt'])
+        );
+      allow delete: if false;
+
+      // --- Subcollection: Property Assets ---
+      match /properties/{propertyId} {
+        allow get: if isOwner(userId) && isValidId(propertyId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId) &&
+          isValidId(propertyId) &&
+          isValidPropertyAsset(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidParentWorkspace(userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(propertyId) &&
+          isValidPropertyAsset(incoming(), userId) &&
+          existing().ownerId == request.auth.uid &&
+          existing().appealStage != 'Decided' &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasValidParentWorkspace(userId) &&
+          (
+            // Action 1: Update AVM model parameters, weighting, and discovered comps
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'noi', 'marketCapRate', 'vacancyRate', 'expenseRatio',
+              'weightIncome', 'weightComps', 'weightEquity', 'primaryArgument',
+              'compsSummary', 'updatedAt'
+            ]) ||
+            // Action 2: Advance appeal pipeline, counsel, contingency terms, or record outcome
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'appealStage', 'assignedCounsel', 'contingencyFeePct', 'evidenceFee',
+              'filingDeadline', 'primaryArgument', 'realizedReduction', 'updatedAt'
+            ]) ||
+            // Action 3: Edit core property roll details
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'address', 'parcelId', 'submarket', 'assessedValue',
+              'priorAssessedValue', 'effectiveTaxRate', 'grossSqFt', 'updatedAt'
+            ])
+          );
+
+        allow delete: if isOwner(userId) &&
+          isValidId(propertyId) &&
+          existing().ownerId == request.auth.uid &&
+          hasValidParentWorkspace(userId);
+      }
+
+      // --- Subcollection: Saved AVM Briefs ---
+      match /briefs/{briefId} {
+        allow get: if isOwner(userId) && isValidId(briefId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId) &&
+          isValidId(briefId) &&
+          isValidAvmBrief(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          hasValidParentWorkspace(userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)/properties/$(incoming().propertyId));
+
+        // Briefs are immutable audit snapshots once generated
+        allow update: if false;
+
+        allow delete: if isOwner(userId) &&
+          isValidId(briefId) &&
+          existing().ownerId == request.auth.uid &&
+          hasValidParentWorkspace(userId);
+      }
+    }
+  }
+}

@@ -1,0 +1,313 @@
+{
+  "entities": {
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "Private enterprise workspace profile for a commercial real estate CFO or portfolio owner.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the workspace owner."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Display name of the workspace owner."
+        },
+        "organization": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Commercial real estate firm or portfolio entity name."
+        },
+        "seededBenchmark": {
+          "type": "boolean",
+          "description": "Tracks whether the user explicitly loaded the benchmark portfolio."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the workspace was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the workspace was last updated."
+        }
+      },
+      "required": ["ownerId", "displayName", "organization", "seededBenchmark", "createdAt", "updatedAt"]
+    },
+    "PropertyAsset": {
+      "title": "PropertyAsset",
+      "description": "A commercial real estate asset evaluated for property tax over-assessment and automated valuation modeling.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owning user."
+        },
+        "parcelId": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Jurisdiction parcel identifier (NYC BBL, Cook County PIN, or TX CAD Account)."
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 140,
+          "description": "Property name or building identifier."
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Street address of the commercial property."
+        },
+        "jurisdiction": {
+          "type": "string",
+          "enum": ["NYC", "Cook County", "Texas"],
+          "description": "Target taxing jurisdiction."
+        },
+        "submarket": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Borough, township, or metro county submarket."
+        },
+        "assetClass": {
+          "type": "string",
+          "enum": ["Office", "Multifamily", "Industrial", "Retail"],
+          "description": "Commercial asset category."
+        },
+        "grossSqFt": {
+          "type": "number",
+          "description": "Gross leasable or building square footage."
+        },
+        "yearBuilt": {
+          "type": "integer",
+          "description": "Year of original construction."
+        },
+        "assessedValue": {
+          "type": "number",
+          "description": "Current tax roll market valuation in USD."
+        },
+        "priorAssessedValue": {
+          "type": "number",
+          "description": "Prior tax year roll market valuation in USD."
+        },
+        "effectiveTaxRate": {
+          "type": "number",
+          "description": "Effective property tax rate as a percentage (e.g., 3.15)."
+        },
+        "noi": {
+          "type": "number",
+          "description": "Annual Net Operating Income in USD."
+        },
+        "marketCapRate": {
+          "type": "number",
+          "description": "Market capitalization rate as a percentage (e.g., 6.75)."
+        },
+        "vacancyRate": {
+          "type": "number",
+          "description": "Current physical and economic vacancy percentage."
+        },
+        "expenseRatio": {
+          "type": "number",
+          "description": "Operating expense ratio percentage."
+        },
+        "weightIncome": {
+          "type": "number",
+          "description": "AVM weight allocated to Income Capitalization approach (0-100)."
+        },
+        "weightComps": {
+          "type": "number",
+          "description": "AVM weight allocated to Sales Comparison approach (0-100)."
+        },
+        "weightEquity": {
+          "type": "number",
+          "description": "AVM weight allocated to Assessment Equity/Uniformity approach (0-100)."
+        },
+        "contingencyFeePct": {
+          "type": "number",
+          "description": "Contingency fee share of first-year tax savings (e.g., 30)."
+        },
+        "evidenceFee": {
+          "type": "number",
+          "description": "Upfront credited evidence packet fee in USD (e.g., 750)."
+        },
+        "appealStage": {
+          "type": "string",
+          "enum": ["Scan", "Evidence Ready", "Attorney Review", "Filed", "Decided"],
+          "description": "Current appeal pipeline stage."
+        },
+        "assignedCounsel": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Assigned local tax certiorari attorney or consultant."
+        },
+        "filingDeadline": {
+          "type": "string",
+          "maxLength": 24,
+          "description": "Statutory filing deadline in ISO date string (YYYY-MM-DD)."
+        },
+        "primaryArgument": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Primary appeal argument thesis."
+        },
+        "realizedReduction": {
+          "type": "number",
+          "description": "Granted assessment value reduction in USD once decided."
+        },
+        "compsSummary": {
+          "type": "array",
+          "description": "Bounded array (max 8) of comparable peer properties for sales and equity analysis."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on last update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "parcelId",
+        "name",
+        "address",
+        "jurisdiction",
+        "submarket",
+        "assetClass",
+        "grossSqFt",
+        "yearBuilt",
+        "assessedValue",
+        "priorAssessedValue",
+        "effectiveTaxRate",
+        "noi",
+        "marketCapRate",
+        "vacancyRate",
+        "expenseRatio",
+        "weightIncome",
+        "weightComps",
+        "weightEquity",
+        "contingencyFeePct",
+        "evidenceFee",
+        "appealStage",
+        "assignedCounsel",
+        "filingDeadline",
+        "primaryArgument",
+        "realizedReduction",
+        "compsSummary",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AvmBrief": {
+      "title": "AvmBrief",
+      "description": "Saved AI-generated Automated Valuation Model and tax appeal brief for a property.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owning user."
+        },
+        "propertyId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Reference ID of the associated PropertyAsset document."
+        },
+        "propertyName": {
+          "type": "string",
+          "maxLength": 140,
+          "description": "Name of the property at the time of brief generation."
+        },
+        "jurisdiction": {
+          "type": "string",
+          "enum": ["NYC", "Cook County", "Texas"],
+          "description": "Jurisdiction for statutory context."
+        },
+        "modeledAvmValue": {
+          "type": "number",
+          "description": "Blended AVM indicated fair value in USD."
+        },
+        "indicatedReduction": {
+          "type": "number",
+          "description": "Indicated assessment reduction in USD."
+        },
+        "estimatedTaxSavings": {
+          "type": "number",
+          "description": "Estimated first-year gross tax savings in USD."
+        },
+        "executiveSummary": {
+          "type": "string",
+          "maxLength": 3000,
+          "description": "Executive valuation thesis and CFO recommendation."
+        },
+        "valuationReconciliation": {
+          "type": "string",
+          "maxLength": 3000,
+          "description": "Reconciliation of Income, Sales Comps, and Equity approaches."
+        },
+        "recommendedArgument": {
+          "type": "string",
+          "maxLength": 1200,
+          "description": "Primary jurisdiction-tailored legal and valuation argument."
+        },
+        "statutoryCitations": {
+          "type": "array",
+          "description": "Bounded list (max 10) of relevant local tax board rules and statutes."
+        },
+        "hearingTalkingPoints": {
+          "type": "array",
+          "description": "Bounded list (max 10) of hearing officer / attorney talking points."
+        },
+        "riskFlags": {
+          "type": "array",
+          "description": "Bounded list (max 10) of potential assessor counterarguments or data risks."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the brief was saved."
+        }
+      },
+      "required": [
+        "ownerId",
+        "propertyId",
+        "propertyName",
+        "jurisdiction",
+        "modeledAvmValue",
+        "indicatedReduction",
+        "estimatedTaxSavings",
+        "executiveSummary",
+        "valuationReconciliation",
+        "recommendedArgument",
+        "statutoryCitations",
+        "hearingTalkingPoints",
+        "riskFlags",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserWorkspace" },
+      "description": "Private enterprise workspace profile document for each authenticated user."
+    },
+    "/users/{userId}/properties/{propertyId}": {
+      "schema": { "$ref": "#/entities/PropertyAsset" },
+      "description": "Commercial real estate properties managed in the user's tax appeal portfolio."
+    },
+    "/users/{userId}/briefs/{briefId}": {
+      "schema": { "$ref": "#/entities/AvmBrief" },
+      "description": "Saved AI-generated AVM appeal memoranda linked to portfolio properties."
+    }
+  }
+}
