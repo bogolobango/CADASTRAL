@@ -344,6 +344,16 @@ export function AppealPipeline({
                           </p>
                           <p className="text-[11px] text-[#64748B]">Board granted</p>
                         </>
+                      ) : avm.valuationMode === 'screening_only' ? (
+                        <>
+                          <p className="text-[#D97706] font-sans font-medium">Screening Only</p>
+                          <p className="text-[11px] text-[#64748B] font-sans">Enter NOI in AVM</p>
+                        </>
+                      ) : avm.recommendation === 'Hold' ? (
+                        <>
+                          <p className="text-[#64748B]">$0</p>
+                          <p className="text-[11px] text-[#64748B] font-sans">Hold (Fairly assessed)</p>
+                        </>
                       ) : (
                         <>
                           <p className="text-[#0F172A]">
@@ -355,11 +365,17 @@ export function AppealPipeline({
                     </td>
 
                     <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-[#16A34A]">
-                      {isLocked
-                        ? formatCurrency(
-                            Math.round(realizedTax * (1 - property.contingencyFeePct / 100))
-                          )
-                        : formatCurrency(avm.netCfoSavings)}
+                      {isLocked ? (
+                        formatCurrency(
+                          Math.round(realizedTax * (1 - property.contingencyFeePct / 100))
+                        )
+                      ) : avm.valuationMode === 'screening_only' ? (
+                        <span className="text-[#94A3B8]">—</span>
+                      ) : (
+                        <span className={avm.netCfoSavings > 0 ? 'text-[#16A34A]' : 'text-[#64748B]'}>
+                          {formatCurrency(avm.netCfoSavings)}
+                        </span>
+                      )}
                     </td>
 
                     <td className="py-3 px-4 text-right">

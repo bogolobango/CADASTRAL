@@ -1,14 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  Building2,
   Check,
   Compass,
   Copy,
   ExternalLink,
   FileText,
+  Plus,
   Printer,
   RotateCcw,
   Save,
+  ShieldCheck,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
 import {
   Bar,
@@ -17,23 +22,27 @@ import {
   Cell,
   ReferenceLine,
   ResponsiveContainer,
-  Scatter,
-  ScatterChart,
   Tooltip,
   XAxis,
   YAxis,
-  ZAxis,
 } from 'recharts';
 import type {
   AppealStage,
   AvmBrief,
   CompPeer,
+  DataProvenance,
   GeneratedBriefContent,
   PropertyAsset,
+  PropertyProvenance,
   ScrapeSourceCitation,
 } from '../types';
-import { computePropertyAvm, formatCurrency, formatNumber } from '../lib/avmEngine';
-import { JURISDICTION_BENCHMARKS } from '../data/benchmarkData';
+import {
+  computePropertyAvm,
+  formatCurrency,
+  formatNumber,
+  getDefaultProvenance,
+} from '../lib/avmEngine';
+import { JURISDICTION_STATUTES } from '../data/benchmarkData';
 import { T12ExtractorPanel } from './T12ExtractorPanel';
 import { DebtCovenantPanel, StatutoryFilingPanel } from './DebtAndPacketPanels';
 
@@ -48,11 +57,14 @@ interface AvmWorkbenchProps {
       marketCapRate: number;
       vacancyRate: number;
       expenseRatio: number;
+      grossSqFt?: number;
       weightIncome: number;
       weightComps: number;
       weightEquity: number;
       primaryArgument: string;
       compsSummary?: CompPeer[];
+      verifiedSales?: CompPeer[];
+      dataProvenance?: PropertyProvenance;
     }
   ) => Promise<void>;
   onAdvanceStage: (property: PropertyAsset, nextStage: AppealStage) => Promise<void>;
@@ -62,6 +74,29 @@ interface AvmWorkbenchProps {
 }
 
 type WorkbenchTab = 'valuation' | 't12' | 'debt' | 'filing';
+type CompEvidenceTab = 'peers' | 'sales';
+
+function ProvenanceTag({ tag }: { tag: DataProvenance }) {
+  const styles: Record<DataProvenance, string> = {
+    observed: 'text-[#15803D] bg-[#F0FDF4] border-[#BBF7D0]',
+    user_entered: 'text-[#1D4ED8] bg-[#EFF6FF] border-[#BFDBFE]',
+    estimated: 'text-[#B45309] bg-[#FFFBEB] border-[#FDE68A]',
+    missing: 'text-[#64748B] bg-[#F8FAFC] border-[#E2E8F0]',
+  };
+  const labels: Record<DataProvenance, string> = {
+    observed: 'OBSERVED',
+    user_entered: 'USER-ENTERED',
+    estimated: 'ESTIMATED',
+    missing: 'MISSING',
+  };
+  return (
+    <span
+      className={`inline-block px-1.5 py-0.5 text-[9px] font-mono font-medium border rounded-xs tracking-wide ${styles[tag]}`}
+    >
+      {labels[tag]}
+    </span>
+  );
+}
 
 export function AvmWorkbench({
   properties,
@@ -78,28 +113,48 @@ export function AvmWorkbench({
   }, [properties, selectedPropertyId]);
 
   const [activeSubTab, setActiveSubTab] = useState<WorkbenchTab>('valuation');
+  const [compEvidenceTab, setCompEvidenceTab] = useState<CompEvidenceTab>('peers');
 
-  // Local interactive stress-test state (saved to cloud explicitly on button click)
+  // Interactive model state
   const [noi, setNoi] = useState(0);
+  const [grossSqFt, setGrossSqFt] = useState(0);
   const [capRate, setCapRate] = useState(7.0);
-  const [vacancyRate, setVacancyRate] = useState(10.0);
-  const [expenseRatio, setExpenseRatio] = useState(38.0);
-  const [weightIncome, setWeightIncome] = useState(60);
-  const [weightComps, setWeightComps] = useState(20);
-  const [weightEquity, setWeightEquity] = useState(20);
+  const [vacancyRate, setVacancyRate] = useState(0);
+  const [expenseRatio, setExpenseRatio] = useState(0);
+  const [weightIncome, setWeightIncome] = useState(70);
+  const [weightComps, setWeightComps] = useState(15);
+  const [weightEquity, setWeightEquity] = useState(15);
   const [primaryArgument, setPrimaryArgument] = useState('');
   const [compsSummary, setCompsSummary] = useState<CompPeer[]>([]);
+  const [verifiedSales, setVerifiedSales] = useState<CompPeer[]>([]);
+  const [provenance, setProvenance] = useState<PropertyProvenance | null>(null);
   const [extractedLandlordAbsorption, setExtractedLandlordAbsorption] = useState<
     number | undefined
   >(undefined);
 
+  // Manual verified sale entry form state
+  const [showAddSaleForm, setShowAddSaleForm] = useState(false);
+  const [saleAddr, setSaleAddr] = useState('');
+  const [saleDate, setSaleDate] = useState('2026-08-15');
+  const [salePrice, setSalePrice] = useState('');
+  const [saleSf, setSaleSf] = useState('');
+
   const [savingScenario, setSavingScenario] = useState(false);
   const [scenarioSavedToast, setScenarioSavedToast] = useState(false);
 
-  // Live County Comp Discovery state
-  const [discoveringComps, setDiscoveringComps] = useState(false);
-  const [compDiscoveryError, setCompDiscoveryError] = useState<string | null>(null);
-  const [compDiscoveryMeta, setCompDiscoveryMeta] = useState<{
+  // Observed Peer Roll Discovery state
+  const [discoveringPeers, setDiscoveringPeers] = useState(false);
+  const [peerError, setPeerError] = useState<string | null>(null);
+  const [peerMeta, setPeerMeta] = useState<{
+    source: string;
+    citations: ScrapeSourceCitation[];
+  } | null>(null);
+
+  // Verified Recorded Deed Sales Discovery state
+  const [discoveringSales, setDiscoveringSales] = useState(false);
+  const [salesError, setSalesError] = useState<string | null>(null);
+  const [salesNote, setSalesNote] = useState<string | null>(null);
+  const [salesMeta, setSalesMeta] = useState<{
     source: string;
     citations: ScrapeSourceCitation[];
   } | null>(null);
@@ -115,6 +170,7 @@ export function AvmWorkbench({
   useEffect(() => {
     if (!activeProperty) return;
     setNoi(activeProperty.noi);
+    setGrossSqFt(activeProperty.grossSqFt);
     setCapRate(activeProperty.marketCapRate);
     setVacancyRate(activeProperty.vacancyRate);
     setExpenseRatio(activeProperty.expenseRatio);
@@ -123,22 +179,46 @@ export function AvmWorkbench({
     setWeightEquity(activeProperty.weightEquity);
     setPrimaryArgument(activeProperty.primaryArgument);
     setCompsSummary(activeProperty.compsSummary ?? []);
+    setVerifiedSales(activeProperty.verifiedSales ?? []);
+    setProvenance(getDefaultProvenance(activeProperty));
     setExtractedLandlordAbsorption(undefined);
     setScenarioSavedToast(false);
     setBriefError(null);
-    setCompDiscoveryError(null);
-    setCompDiscoveryMeta(null);
+    setPeerError(null);
+    setPeerMeta(null);
+    setSalesError(null);
+    setSalesNote(null);
+    setSalesMeta(null);
+    setShowAddSaleForm(false);
 
     const existing = savedBriefs.find((b) => b.propertyId === activeProperty.id) ?? null;
     setActiveBrief(existing);
     setBriefSaved(Boolean(existing));
   }, [activeProperty, savedBriefs]);
 
-  const modeledProperty = useMemo<PropertyAsset | null>(() => {
+  const activeProvenance = useMemo<PropertyProvenance | null>(() => {
     if (!activeProperty) return null;
+    const base = provenance ?? getDefaultProvenance(activeProperty);
+    return {
+      ...base,
+      noi: noi > 0 ? (base.noi === 'missing' ? 'user_entered' : base.noi) : 'missing',
+      grossSqFt:
+        grossSqFt > 0
+          ? base.grossSqFt === 'missing'
+            ? 'user_entered'
+            : base.grossSqFt
+          : 'missing',
+      vacancyRate: vacancyRate > 0 ? 'user_entered' : 'missing',
+      expenseRatio: expenseRatio > 0 ? 'user_entered' : 'missing',
+    };
+  }, [activeProperty, provenance, noi, grossSqFt, vacancyRate, expenseRatio]);
+
+  const modeledProperty = useMemo<PropertyAsset | null>(() => {
+    if (!activeProperty || !activeProvenance) return null;
     return {
       ...activeProperty,
       noi,
+      grossSqFt,
       marketCapRate: capRate,
       vacancyRate,
       expenseRatio,
@@ -147,10 +227,14 @@ export function AvmWorkbench({
       weightEquity,
       primaryArgument,
       compsSummary,
+      verifiedSales,
+      dataProvenance: activeProvenance,
     };
   }, [
     activeProperty,
+    activeProvenance,
     noi,
+    grossSqFt,
     capRate,
     vacancyRate,
     expenseRatio,
@@ -159,6 +243,7 @@ export function AvmWorkbench({
     weightEquity,
     primaryArgument,
     compsSummary,
+    verifiedSales,
   ]);
 
   const avm = useMemo(() => {
@@ -166,7 +251,7 @@ export function AvmWorkbench({
     return computePropertyAvm(modeledProperty);
   }, [modeledProperty]);
 
-  if (!activeProperty || !modeledProperty || !avm) {
+  if (!activeProperty || !modeledProperty || !avm || !activeProvenance) {
     return (
       <div className="bg-white border border-[#E2E8F0] rounded-lg p-10 text-center text-sm text-[#64748B]">
         Add or load a property in Portfolio Overview to open the Automated Valuation Model
@@ -175,33 +260,28 @@ export function AvmWorkbench({
     );
   }
 
-  const jBench = JURISDICTION_BENCHMARKS[activeProperty.jurisdiction];
+  const statute = JURISDICTION_STATUTES[activeProperty.jurisdiction];
   const propertyBriefHistory = savedBriefs.filter((b) => b.propertyId === activeProperty.id);
+  const ratioPct = Math.round(avm.statutoryAssessmentRatio * 100);
 
   const psfComparisonData = [
-    { label: 'Assessed Roll', psf: avm.assessedPerSqFt, fill: '#CBD5E1' },
-    { label: 'Peer Equity Median', psf: avm.peerMedianAssessedPerSqFt, fill: '#64748B' },
-    { label: 'Blended AVM', psf: avm.avmPerSqFt, fill: '#2563EB' },
-  ];
-
-  const equityScatterPeers = compsSummary.map((c) => ({
-    name: c.address,
-    distance: c.distanceMiles,
-    psf: c.assessedPerSqFt,
-    sqft: c.grossSqFt,
-  }));
-
-  const equityScatterSubject = [
-    {
-      name: `${activeProperty.name} (Subject)`,
-      distance: 0.05,
-      psf: avm.assessedPerSqFt,
-      sqft: activeProperty.grossSqFt,
-    },
+    ...(avm.assessedPerSqFt !== null
+      ? [{ label: 'Roll FMV / SF', psf: avm.assessedPerSqFt, fill: '#94A3B8' }]
+      : []),
+    ...(avm.peerMedianAssessedPerSqFt !== null
+      ? [{ label: 'Peer Roll Median', psf: avm.peerMedianAssessedPerSqFt, fill: '#475569' }]
+      : []),
+    ...(avm.salesCompPerSqFt !== null
+      ? [{ label: 'Verified Sales', psf: avm.salesCompPerSqFt, fill: '#16A34A' }]
+      : []),
+    ...(avm.avmPerSqFt !== null
+      ? [{ label: 'Blended AVM', psf: avm.avmPerSqFt, fill: '#2563EB' }]
+      : []),
   ];
 
   const handleReset = () => {
     setNoi(activeProperty.noi);
+    setGrossSqFt(activeProperty.grossSqFt);
     setCapRate(activeProperty.marketCapRate);
     setVacancyRate(activeProperty.vacancyRate);
     setExpenseRatio(activeProperty.expenseRatio);
@@ -210,6 +290,8 @@ export function AvmWorkbench({
     setWeightEquity(activeProperty.weightEquity);
     setPrimaryArgument(activeProperty.primaryArgument);
     setCompsSummary(activeProperty.compsSummary ?? []);
+    setVerifiedSales(activeProperty.verifiedSales ?? []);
+    setProvenance(getDefaultProvenance(activeProperty));
   };
 
   const handleSaveScenario = async () => {
@@ -217,6 +299,7 @@ export function AvmWorkbench({
     try {
       await onSaveAvmScenario(activeProperty.id, {
         noi,
+        grossSqFt,
         marketCapRate: capRate,
         vacancyRate,
         expenseRatio,
@@ -225,6 +308,8 @@ export function AvmWorkbench({
         weightEquity,
         primaryArgument,
         compsSummary,
+        verifiedSales,
+        dataProvenance: activeProvenance,
       });
       setScenarioSavedToast(true);
       setTimeout(() => setScenarioSavedToast(false), 2500);
@@ -233,9 +318,9 @@ export function AvmWorkbench({
     }
   };
 
-  const handleDiscoverLiveComps = async () => {
-    setDiscoveringComps(true);
-    setCompDiscoveryError(null);
+  const handleDiscoverObservedPeers = async () => {
+    setDiscoveringPeers(true);
+    setPeerError(null);
     try {
       const res = await fetch('/api/comps/discover', {
         method: 'POST',
@@ -245,34 +330,97 @@ export function AvmWorkbench({
           submarket: activeProperty.submarket,
           assetClass: activeProperty.assetClass,
           assessedValue: activeProperty.assessedValue,
-          grossSqFt: activeProperty.grossSqFt,
-          marketCapRate: capRate,
           parcelId: activeProperty.parcelId,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data?.error || 'Live county comp discovery failed.');
+        throw new Error(data?.error || 'Observed peer roll discovery failed.');
       }
       const nextComps = (data.comps ?? []) as CompPeer[];
       if (nextComps.length === 0) {
-        setCompDiscoveryError(
-          'No closer comparable parcels matched the value band on the public roll. Try adjusting asset metrics.'
-        );
+        setPeerError('No comparable parcels matched the value band on the public roll.');
         return;
       }
       setCompsSummary(nextComps);
-      setCompDiscoveryMeta({
+      setPeerMeta({
         source: String(data.source ?? activeProperty.jurisdiction),
         citations: Array.isArray(data.citations) ? data.citations : [],
       });
     } catch (err) {
-      setCompDiscoveryError(
-        err instanceof Error ? err.message : 'Unable to discover county comparables.'
-      );
+      setPeerError(err instanceof Error ? err.message : 'Unable to query public assessment roll.');
     } finally {
-      setDiscoveringComps(false);
+      setDiscoveringPeers(false);
     }
+  };
+
+  const handleDiscoverVerifiedSales = async () => {
+    setDiscoveringSales(true);
+    setSalesError(null);
+    setSalesNote(null);
+    try {
+      const res = await fetch('/api/sales/discover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jurisdiction: activeProperty.jurisdiction,
+          submarket: activeProperty.submarket,
+          assetClass: activeProperty.assetClass,
+          assessedValue: activeProperty.assessedValue,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || 'Recorded deed sales lookup failed.');
+      }
+      const nextSales = (data.sales ?? []) as CompPeer[];
+      if (data.note) {
+        setSalesNote(String(data.note));
+      }
+      if (nextSales.length > 0) {
+        setVerifiedSales(nextSales);
+        setSalesMeta({
+          source: String(data.source ?? 'Verified Deed Sales'),
+          citations: Array.isArray(data.citations) ? data.citations : [],
+        });
+      } else if (!data.note) {
+        setSalesNote('No recent recorded commercial sales matched this borough and price band.');
+      }
+    } catch (err) {
+      setSalesError(err instanceof Error ? err.message : 'Unable to fetch verified deed sales.');
+    } finally {
+      setDiscoveringSales(false);
+    }
+  };
+
+  const handleAddManualSale = (e: React.FormEvent) => {
+    e.preventDefault();
+    const price = Number(salePrice);
+    const sf = Number(saleSf);
+    if (!saleAddr.trim() || !Number.isFinite(price) || price <= 0 || !Number.isFinite(sf) || sf <= 0) {
+      return;
+    }
+    const newSale: CompPeer = {
+      id: `user-sale-${Date.now()}`,
+      kind: 'verified_sale',
+      address: saleAddr.trim(),
+      saleDate: saleDate || 'User-Entered',
+      salePrice: Math.round(price),
+      grossSqFt: Math.round(sf),
+      salePricePerSqFt: Math.round(price / sf),
+      assessedPerSqFt: null,
+      distanceMiles: null,
+      capRate: null,
+      yearBuilt: null,
+      adjustmentPct: 0,
+      sourceLabel: 'User-Entered Closing',
+      provenance: 'user_entered',
+    };
+    setVerifiedSales((prev) => [newSale, ...prev].slice(0, 12));
+    setSaleAddr('');
+    setSalePrice('');
+    setSaleSf('');
+    setShowAddSaleForm(false);
   };
 
   const handleGenerateBrief = async () => {
@@ -280,19 +428,27 @@ export function AvmWorkbench({
     setBriefError(null);
     setBriefSaved(false);
     try {
+      // Only attach real empirical benchmarks for Cook County (fetched live from 7pny-nedm)
+      let empiricalBenchmarks: Record<string, unknown> | null = null;
+      if (activeProperty.jurisdiction === 'Cook County') {
+        try {
+          const cookRes = await fetch('/api/benchmarks/cook-county');
+          if (cookRes.ok) {
+            empiricalBenchmarks = await cookRes.json();
+          }
+        } catch {
+          empiricalBenchmarks = null;
+        }
+      }
+
       const res = await fetch('/api/avm/generate-brief', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           property: modeledProperty,
           valuation: avm,
-          jurisdictionStats: {
-            boardName: jBench.boardName,
-            overallWinRatePct: jBench.overallWinRatePct,
-            medianReductionPct: jBench.medianReductionPct,
-            avgDaysToDecision: jBench.avgDaysToDecision,
-            argumentPerformance: jBench.argumentPerformance,
-          },
+          provenance: activeProvenance,
+          empiricalBenchmarks,
         }),
       });
       const data = await res.json();
@@ -306,7 +462,7 @@ export function AvmWorkbench({
         propertyId: activeProperty.id,
         propertyName: activeProperty.name,
         jurisdiction: activeProperty.jurisdiction,
-        modeledAvmValue: avm.blendedAvmValue,
+        modeledAvmValue: avm.blendedAvmValue ?? 0,
         indicatedReduction: avm.indicatedReduction,
         estimatedTaxSavings: avm.grossAnnualTaxSavings,
         executiveSummary: generated.executiveSummary,
@@ -340,10 +496,12 @@ export function AvmWorkbench({
 
   const handleCopyMarkdown = () => {
     if (!activeBrief) return;
-    const md = `# AVM Appeal Memorandum: ${activeBrief.propertyName}
+    const md = `# Property Tax Valuation Memorandum: ${activeBrief.propertyName}
 Jurisdiction: ${activeBrief.jurisdiction} | Parcel: ${activeProperty.parcelId}
-Current Assessed Value: ${formatCurrency(activeProperty.assessedValue)}
-Blended AVM Fair Value: ${formatCurrency(activeBrief.modeledAvmValue)}
+Roll Full Market Value (100%): ${formatCurrency(activeProperty.assessedValue)} [${activeProvenance.rollValue}]
+Statutory Assessed Value (${ratioPct}%): ${formatCurrency(avm.statutoryAssessedValue)}
+Recommendation: ${avm.recommendation}
+Blended AVM Fair Value: ${avm.blendedAvmValue !== null ? formatCurrency(avm.blendedAvmValue) : 'Screening Only (NOI Missing)'}
 Indicated Value Reduction: ${formatCurrency(activeBrief.indicatedReduction)}
 Estimated Annual Tax Savings: ${formatCurrency(activeBrief.estimatedTaxSavings)}
 
@@ -353,16 +511,16 @@ ${activeBrief.executiveSummary}
 ## Valuation Reconciliation
 ${activeBrief.valuationReconciliation}
 
-## Recommended Primary Argument
+## Recommended Primary Strategy
 ${activeBrief.recommendedArgument}
 
 ## Statutory Citations
 ${activeBrief.statutoryCitations.map((c) => `- ${c}`).join('\n')}
 
-## Hearing Officer Talking Points
+## Key Points
 ${activeBrief.hearingTalkingPoints.map((t) => `- ${t}`).join('\n')}
 
-## Assessor Risk Flags
+## Risk Flags & Data Gaps
 ${activeBrief.riskFlags.map((r) => `- ${r}`).join('\n')}
 `;
     navigator.clipboard.writeText(md);
@@ -370,7 +528,8 @@ ${activeBrief.riskFlags.map((r) => `- ${r}`).join('\n')}
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const totalWeights = weightIncome + weightComps + weightEquity;
+  const isScreeningOnly = avm.valuationMode === 'screening_only';
+  const isHold = avm.recommendation === 'Hold';
 
   return (
     <div className="space-y-6">
@@ -394,8 +553,11 @@ ${activeBrief.riskFlags.map((r) => `- ${r}`).join('\n')}
               ))}
             </select>
             <span className="text-xs text-[#64748B] font-mono">
-              {activeProperty.parcelId} · {formatNumber(activeProperty.grossSqFt)} SF · Built{' '}
-              {activeProperty.yearBuilt}
+              {activeProperty.parcelId} ·{' '}
+              {grossSqFt > 0 ? `${formatNumber(grossSqFt)} SF` : 'SF missing'} ·{' '}
+              {activeProperty.yearBuilt >= 1800
+                ? `Built ${activeProperty.yearBuilt}`
+                : 'Yr missing'}
             </span>
           </div>
 
@@ -435,7 +597,7 @@ ${activeBrief.riskFlags.map((r) => `- ${r}`).join('\n')}
           <div className="inline-flex flex-wrap p-0.5 bg-[#F1F5F9] rounded-md gap-0.5">
             {(
               [
-                { id: 'valuation', label: 'Valuation, Comps & AI Brief' },
+                { id: 'valuation', label: 'Valuation, Evidence & AI Memo' },
                 { id: 't12', label: 'T12 & Rent Roll Extractor' },
                 { id: 'debt', label: 'NNN & Debt Covenants' },
                 { id: 'filing', label: 'Statutory Filing Packet' },
@@ -457,8 +619,28 @@ ${activeBrief.riskFlags.map((r) => `- ${r}`).join('\n')}
           </div>
 
           <span className="text-xs font-mono tabular-nums text-[#475569]">
-            Blended AVM <strong className="text-[#0F172A]">{formatCurrency(avm.blendedAvmValue, true)}</strong> ·
-            Saves <strong className="text-[#16A34A]">{formatCurrency(avm.grossAnnualTaxSavings)}/yr</strong>
+            {avm.blendedAvmValue !== null ? (
+              <>
+                AVM FMV{' '}
+                <strong className="text-[#0F172A]">
+                  {formatCurrency(avm.blendedAvmValue, true)}
+                </strong>{' '}
+                ·{' '}
+                <strong
+                  className={
+                    isHold
+                      ? 'text-[#475569]'
+                      : avm.grossAnnualTaxSavings > 0
+                        ? 'text-[#16A34A]'
+                        : 'text-[#475569]'
+                  }
+                >
+                  {isHold ? 'HOLD ($0 filing savings)' : `Saves ${formatCurrency(avm.grossAnnualTaxSavings)}/yr`}
+                </strong>
+              </>
+            ) : (
+              <strong className="text-[#B45309]">Screening Only — Enter Pre-Tax NOI</strong>
+            )}
           </span>
         </div>
       </div>
@@ -472,6 +654,12 @@ ${activeBrief.riskFlags.map((r) => `- ${r}`).join('\n')}
             setVacancyRate(data.vacancyRate);
             setExpenseRatio(data.expenseRatio);
             setExtractedLandlordAbsorption(Math.max(0, 100 - data.nnnRecoveryPct));
+            setProvenance((prev) => ({
+              ...(prev ?? getDefaultProvenance(activeProperty)),
+              noi: 'user_entered',
+              vacancyRate: 'user_entered',
+              expenseRatio: 'user_entered',
+            }));
           }}
         />
       )}
@@ -494,120 +682,267 @@ ${activeBrief.riskFlags.map((r) => `- ${r}`).join('\n')}
         />
       )}
 
-      {/* Sub-Tab 1: Tri-Approach Valuation, Geospatial Equity Comps & AI Brief */}
+      {/* Sub-Tab 1: Evidence-Gated Tri-Approach Valuation, Separate Peer Roll vs Verified Sales, AI Memo */}
       {activeSubTab === 'valuation' && (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
           {/* Left Column */}
           <div className="xl:col-span-7 space-y-6">
-            {/* Tri-Approach Output Strip */}
-            <div className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-[#E2E8F0] flex items-center justify-between">
+            {/* Explicit Screening-Only or Hold Notice */}
+            {isScreeningOnly && (
+              <div className="p-4 bg-[#FFFBEB] border border-[#FDE68A] rounded-lg flex items-start justify-between gap-4">
+                <div className="flex items-start gap-2.5 text-xs text-[#92400E]">
+                  <AlertTriangle className="w-4 h-4 text-[#D97706] mt-0.5 shrink-0" />
+                  <div>
+                    <p className="font-semibold text-[#0F172A]">
+                      Screening Flag Only — Not a Filing-Ready Valuation
+                    </p>
+                    <p className="mt-0.5 leading-relaxed">{avm.screeningNote}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveSubTab('t12')}
+                  className="px-3 py-1.5 text-xs font-medium text-white bg-[#0F172A] hover:bg-[#1E293B] rounded-md whitespace-nowrap shrink-0"
+                >
+                  Upload T12 NOI
+                </button>
+              </div>
+            )}
+
+            {!isScreeningOnly && isHold && (
+              <div className="p-4 bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg flex items-start gap-2.5 text-xs text-[#334155]">
+                <ShieldCheck className="w-4 h-4 text-[#0F172A] mt-0.5 shrink-0" />
                 <div>
-                  <h2 className="text-sm font-semibold text-[#0F172A]">
-                    Tri-Approach Automated Valuation Model
-                  </h2>
-                  <p className="text-xs text-[#64748B]">
-                    {activeProperty.address} · Effective Tax Rate{' '}
+                  <p className="font-semibold text-[#0F172A]">
+                    HOLD — Fairly Assessed / Do Not File Appeal
+                  </p>
+                  <p className="mt-0.5 leading-relaxed">{avm.screeningNote}</p>
+                </div>
+              </div>
+            )}
+
+            {/* Tri-Approach Output Strip with Explicit FMV vs Statutory Assessed Basis */}
+            <div className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-sm font-semibold text-[#0F172A]">
+                      Evidence-Gated Valuation Reconciliation (100% FMV Basis)
+                    </h2>
+                    <ProvenanceTag tag={activeProvenance.rollValue} />
+                  </div>
+                  <p className="text-xs text-[#64748B] mt-0.5">
+                    {activeProperty.address} · Eff. Tax Rate on FMV{' '}
                     <span className="font-mono tabular-nums">
                       {activeProperty.effectiveTaxRate}%
-                    </span>
+                    </span>{' '}
+                    · Statutory Ratio <span className="font-mono">{ratioPct}%</span>
                   </p>
                 </div>
                 <div className="text-right">
-                  <p className="text-xs font-semibold text-[#0F172A]">{avm.recommendation}</p>
+                  <p
+                    className={`text-xs font-semibold ${
+                      avm.recommendation === 'Strong File'
+                        ? 'text-[#16A34A]'
+                        : avm.recommendation === 'Selective Review'
+                          ? 'text-[#D97706]'
+                          : 'text-[#0F172A]'
+                    }`}
+                  >
+                    {avm.recommendation}
+                  </p>
                   <p className="text-[11px] font-mono tabular-nums text-[#64748B]">
-                    Confidence {avm.confidenceScore}%
+                    {avm.confidenceScore !== null
+                      ? `Evidence Depth ${avm.confidenceScore}%`
+                      : 'Awaiting NOI / Sales'}
                   </p>
                 </div>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#E2E8F0]">
                 <div className="p-4">
-                  <p className="text-[11px] text-[#64748B]">Income Cap (Tax-Loaded)</p>
+                  <div className="flex items-center justify-between gap-1">
+                    <p className="text-[11px] text-[#64748B]">Income Cap</p>
+                    <ProvenanceTag tag={activeProvenance.noi} />
+                  </div>
                   <p className="mt-1.5 font-mono text-lg font-semibold text-[#0F172A] tabular-nums">
-                    {formatCurrency(avm.incomeApproachValue, true)}
+                    {avm.incomeApproachValue !== null
+                      ? formatCurrency(avm.incomeApproachValue, true)
+                      : '—'}
                   </p>
                   <p className="mt-1 font-mono text-[11px] text-[#64748B] tabular-nums">
-                    Loaded Cap {avm.taxLoadedCapRate}%
+                    {avm.incomeApproachValue !== null
+                      ? `Loaded ${avm.taxLoadedCapRate}% · Wt ${avm.effectiveIncomeWeight}%`
+                      : 'Enter Pre-Tax NOI'}
                   </p>
                 </div>
+
                 <div className="p-4">
-                  <p className="text-[11px] text-[#64748B]">Sales Comparison</p>
+                  <div className="flex items-center justify-between gap-1">
+                    <p className="text-[11px] text-[#64748B]">Verified Sales</p>
+                    <ProvenanceTag
+                      tag={avm.verifiedSalesCount > 0 ? 'observed' : 'missing'}
+                    />
+                  </div>
                   <p className="mt-1.5 font-mono text-lg font-semibold text-[#0F172A] tabular-nums">
-                    {formatCurrency(avm.salesCompValue, true)}
+                    {avm.salesCompValue !== null
+                      ? formatCurrency(avm.salesCompValue, true)
+                      : '—'}
                   </p>
                   <p className="mt-1 font-mono text-[11px] text-[#64748B] tabular-nums">
-                    {compsSummary.length} adjusted peers
+                    {avm.salesCompValue !== null
+                      ? `${avm.verifiedSalesCount} deeds · Wt ${avm.effectiveCompsWeight}%`
+                      : '0 verified sales'}
                   </p>
                 </div>
+
                 <div className="p-4">
-                  <p className="text-[11px] text-[#64748B]">Equity / Uniformity</p>
+                  <div className="flex items-center justify-between gap-1">
+                    <p className="text-[11px] text-[#64748B]">Roll Uniformity</p>
+                    <ProvenanceTag
+                      tag={avm.peerMedianAssessedPerSqFt !== null ? 'observed' : 'missing'}
+                    />
+                  </div>
                   <p className="mt-1.5 font-mono text-lg font-semibold text-[#0F172A] tabular-nums">
-                    {formatCurrency(avm.equityApproachValue, true)}
+                    {avm.equityApproachValue !== null
+                      ? formatCurrency(avm.equityApproachValue, true)
+                      : '—'}
                   </p>
                   <p className="mt-1 font-mono text-[11px] text-[#64748B] tabular-nums">
-                    Peer ${avm.peerMedianAssessedPerSqFt}/SF
+                    {avm.peerMedianAssessedPerSqFt !== null
+                      ? `$${avm.peerMedianAssessedPerSqFt}/SF · Wt ${avm.effectiveEquityWeight}%`
+                      : 'No SF roll peers'}
                   </p>
                 </div>
+
                 <div className="p-4 bg-[#F8FAFC]">
-                  <p className="text-[11px] font-medium text-[#2563EB]">Blended AVM Value</p>
+                  <p className="text-[11px] font-medium text-[#2563EB]">Blended AVM FMV</p>
                   <p className="mt-1.5 font-mono text-lg font-bold text-[#0F172A] tabular-nums">
-                    {formatCurrency(avm.blendedAvmValue, true)}
+                    {avm.blendedAvmValue !== null
+                      ? formatCurrency(avm.blendedAvmValue, true)
+                      : 'Screening Only'}
                   </p>
-                  <p className="mt-1 font-mono text-[11px] font-semibold text-[#16A34A] tabular-nums">
-                    Saves {formatCurrency(avm.grossAnnualTaxSavings)}/yr
+                  <p
+                    className={`mt-1 font-mono text-[11px] font-semibold tabular-nums ${
+                      avm.grossAnnualTaxSavings > 0 ? 'text-[#16A34A]' : 'text-[#64748B]'
+                    }`}
+                  >
+                    {avm.blendedAvmValue !== null
+                      ? avm.grossAnnualTaxSavings > 0
+                        ? `Saves ${formatCurrency(avm.grossAnnualTaxSavings)}/yr`
+                        : 'No reduction ($0)'
+                      : 'No valuation yet'}
                   </p>
                 </div>
               </div>
 
-              <div className="px-5 py-3 border-t border-[#E2E8F0] bg-[#F8FAFC] flex flex-wrap items-center justify-between gap-4 text-xs">
-                <div className="flex flex-wrap items-center gap-5 font-mono tabular-nums">
+              {/* Explicit Full Market Value vs Statutory Assessed Value Footer */}
+              <div className="px-5 py-3 border-t border-[#E2E8F0] bg-[#F8FAFC] flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-4 font-mono tabular-nums">
                   <span>
-                    <span className="text-[#64748B]">Roll: </span>
+                    <span className="text-[#64748B]">Roll FMV (100%): </span>
                     <strong className="text-[#0F172A]">
                       {formatCurrency(activeProperty.assessedValue)}
                     </strong>
                   </span>
                   <span>
-                    <span className="text-[#64748B]">Reduction: </span>
-                    <strong className="text-[#DC2626]">
-                      -{formatCurrency(avm.indicatedReduction)} ({avm.overAssessmentPct}%)
+                    <span className="text-[#64748B]">Statutory Assessed ({ratioPct}%): </span>
+                    <strong className="text-[#475569]">
+                      {formatCurrency(avm.statutoryAssessedValue)}
                     </strong>
                   </span>
                   <span>
-                    <span className="text-[#64748B]">Net CFO Yr-1: </span>
-                    <strong className="text-[#16A34A]">{formatCurrency(avm.netCfoSavings)}</strong>
+                    <span className="text-[#64748B]">Variance: </span>
+                    {avm.overAssessmentPct !== null ? (
+                      <strong
+                        className={
+                          avm.overAssessmentPct >= 8.5
+                            ? 'text-[#DC2626]'
+                            : avm.overAssessmentPct <= 0
+                              ? 'text-[#16A34A]'
+                              : 'text-[#D97706]'
+                        }
+                      >
+                        {avm.overAssessmentPct > 0
+                          ? `+${avm.overAssessmentPct}% over`
+                          : `${avm.overAssessmentPct}% (fair/under)`}
+                      </strong>
+                    ) : (
+                      <strong className="text-[#64748B]">N/A</strong>
+                    )}
                   </span>
                 </div>
                 <span className="text-[#64748B] font-mono tabular-nums">
-                  Equity Lift +{formatCurrency(avm.impliedEquityLift, true)}
+                  Net CFO Yr-1: <strong className="text-[#0F172A]">{formatCurrency(avm.netCfoSavings)}</strong>
                 </span>
               </div>
             </div>
 
-            {/* Interactive Valuation Sensitivity Sliders */}
+            {/* Auditable Valuation Inputs & Weights */}
             <div className="no-print bg-white border border-[#E2E8F0] rounded-lg p-5 space-y-5">
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="text-sm font-semibold text-[#0F172A]">
-                    Live Valuation Stress-Testing & Approach Weights
+                    Underwriting Inputs & Provenance Controls
                   </h3>
                   <p className="text-xs text-[#64748B] mt-0.5">
-                    Adjust underwriting assumptions or populate directly from T12 Extractor
+                    Formula: Pre-Tax NOI ÷ (Market Cap Rate {capRate.toFixed(2)}% + Effective Tax
+                    Rate {activeProperty.effectiveTaxRate}% = {avm.taxLoadedCapRate}%)
                   </p>
                 </div>
-                <span className="font-mono text-xs text-[#64748B] tabular-nums">
-                  Weight Sum: {totalWeights}%
-                </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <div className="flex justify-between text-xs mb-1.5">
-                    <span className="text-[#475569] font-medium">Market Cap Rate</span>
-                    <span className="font-mono font-semibold text-[#0F172A] tabular-nums">
-                      {capRate.toFixed(2)}%
+                  <div className="flex items-center justify-between text-xs mb-1">
+                    <span className="text-[#475569] font-medium">Pre-Tax Annual NOI ($)</span>
+                    <ProvenanceTag tag={activeProvenance.noi} />
+                  </div>
+                  <input
+                    type="number"
+                    min={0}
+                    step={25000}
+                    value={noi}
+                    onChange={(e) => {
+                      const val = Math.max(0, Number(e.target.value) || 0);
+                      setNoi(val);
+                    }}
+                    placeholder="Enter audited Pre-Tax NOI (ex-property tax)"
+                    className="w-full px-3 py-2 text-xs font-mono tabular-nums border border-[#E2E8F0] rounded-md bg-white focus:outline-none focus:border-[#2563EB]"
+                  />
+                  <p className="mt-1 text-[10px] text-[#64748B]">
+                    Set to 0 for Screening Only; enter T12 Pre-Tax NOI to run direct cap.
+                  </p>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between text-xs mb-1">
+                    <span className="text-[#475569] font-medium">Gross Building Area (SF)</span>
+                    <ProvenanceTag tag={activeProvenance.grossSqFt} />
+                  </div>
+                  <input
+                    type="number"
+                    min={0}
+                    step={1000}
+                    value={grossSqFt}
+                    onChange={(e) => setGrossSqFt(Math.max(0, Number(e.target.value) || 0))}
+                    placeholder="Required for $/SF sales & peer equity"
+                    className="w-full px-3 py-2 text-xs font-mono tabular-nums border border-[#E2E8F0] rounded-md bg-white focus:outline-none focus:border-[#2563EB]"
+                  />
+                  <p className="mt-1 text-[10px] text-[#64748B]">
+                    Cook County BOR does not publish SF; enter verified building SF for $/SF comps.
+                  </p>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between text-xs mb-1.5">
+                    <span className="text-[#475569] font-medium">
+                      Market Cap Rate{' '}
+                      <span className="font-mono font-semibold text-[#0F172A] ml-1">
+                        {capRate.toFixed(2)}%
+                      </span>
                     </span>
+                    <ProvenanceTag tag={activeProvenance.marketCapRate} />
                   </div>
                   <input
                     type="range"
@@ -620,66 +955,48 @@ ${activeBrief.riskFlags.map((r) => `- ${r}`).join('\n')}
                   />
                 </div>
 
-                <div>
-                  <div className="flex justify-between text-xs mb-1.5">
-                    <span className="text-[#475569] font-medium">Economic Vacancy Rate</span>
-                    <span className="font-mono font-semibold text-[#0F172A] tabular-nums">
-                      {vacancyRate.toFixed(1)}%
-                    </span>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] mb-1">
+                      <span className="text-[#475569]">Vacancy %</span>
+                      <ProvenanceTag tag={activeProvenance.vacancyRate} />
+                    </div>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      step={0.5}
+                      value={vacancyRate}
+                      onChange={(e) => setVacancyRate(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums border border-[#E2E8F0] rounded-md"
+                    />
                   </div>
-                  <input
-                    type="range"
-                    min={2}
-                    max={40}
-                    step={0.5}
-                    value={vacancyRate}
-                    onChange={(e) => setVacancyRate(Number(e.target.value))}
-                    className="w-full avm-slider"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex justify-between text-xs mb-1.5">
-                    <span className="text-[#475569] font-medium">Operating Expense Ratio</span>
-                    <span className="font-mono font-semibold text-[#0F172A] tabular-nums">
-                      {expenseRatio.toFixed(1)}%
-                    </span>
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] mb-1">
+                      <span className="text-[#475569]">OpEx %</span>
+                      <ProvenanceTag tag={activeProvenance.expenseRatio} />
+                    </div>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      step={0.5}
+                      value={expenseRatio}
+                      onChange={(e) => setExpenseRatio(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums border border-[#E2E8F0] rounded-md"
+                    />
                   </div>
-                  <input
-                    type="range"
-                    min={18}
-                    max={62}
-                    step={0.5}
-                    value={expenseRatio}
-                    onChange={(e) => setExpenseRatio(Number(e.target.value))}
-                    className="w-full avm-slider"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex justify-between text-xs mb-1.5">
-                    <span className="text-[#475569] font-medium">Normalized Annual NOI</span>
-                    <span className="font-mono font-semibold text-[#0F172A] tabular-nums">
-                      {formatCurrency(noi)}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={Math.min(Math.round(activeProperty.noi * 0.55), Math.round(noi * 0.8))}
-                    max={Math.max(Math.round(activeProperty.noi * 1.3), Math.round(noi * 1.2))}
-                    step={25000}
-                    value={noi}
-                    onChange={(e) => setNoi(Number(e.target.value))}
-                    className="w-full avm-slider"
-                  />
                 </div>
               </div>
 
+              {/* Approach Weight Sliders (automatically redistributed when an approach has no data) */}
               <div className="pt-4 border-t border-[#E2E8F0] grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <div className="flex justify-between text-xs mb-1">
-                    <span className="text-[#64748B]">Income Weight</span>
-                    <span className="font-mono tabular-nums text-[#0F172A]">{weightIncome}%</span>
+                    <span className="text-[#64748B]">Income Target Wt</span>
+                    <span className="font-mono tabular-nums text-[#0F172A]">
+                      {weightIncome}% (eff. {avm.effectiveIncomeWeight}%)
+                    </span>
                   </div>
                   <input
                     type="range"
@@ -693,8 +1010,10 @@ ${activeBrief.riskFlags.map((r) => `- ${r}`).join('\n')}
                 </div>
                 <div>
                   <div className="flex justify-between text-xs mb-1">
-                    <span className="text-[#64748B]">Sales Comps Weight</span>
-                    <span className="font-mono tabular-nums text-[#0F172A]">{weightComps}%</span>
+                    <span className="text-[#64748B]">Sales Target Wt</span>
+                    <span className="font-mono tabular-nums text-[#0F172A]">
+                      {weightComps}% (eff. {avm.effectiveCompsWeight}%)
+                    </span>
                   </div>
                   <input
                     type="range"
@@ -708,8 +1027,10 @@ ${activeBrief.riskFlags.map((r) => `- ${r}`).join('\n')}
                 </div>
                 <div>
                   <div className="flex justify-between text-xs mb-1">
-                    <span className="text-[#64748B]">Equity Weight</span>
-                    <span className="font-mono tabular-nums text-[#0F172A]">{weightEquity}%</span>
+                    <span className="text-[#64748B]">Roll Equity Wt</span>
+                    <span className="font-mono tabular-nums text-[#0F172A]">
+                      {weightEquity}% (eff. {avm.effectiveEquityWeight}%)
+                    </span>
                   </div>
                   <input
                     type="range"
@@ -725,7 +1046,7 @@ ${activeBrief.riskFlags.map((r) => `- ${r}`).join('\n')}
 
               <div className="pt-3 border-t border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <label htmlFor="primary-arg-select" className="text-xs font-medium text-[#475569]">
-                  Primary Board Argument Strategy ({activeProperty.jurisdiction})
+                  Statutory Legal Ground ({activeProperty.jurisdiction})
                 </label>
                 <select
                   id="primary-arg-select"
@@ -733,138 +1054,101 @@ ${activeBrief.riskFlags.map((r) => `- ${r}`).join('\n')}
                   onChange={(e) => setPrimaryArgument(e.target.value)}
                   className="px-3 py-1.5 text-xs border border-[#E2E8F0] rounded-md bg-white text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
                 >
-                  {jBench.argumentPerformance.map((arg) => (
-                    <option key={arg.argument} value={arg.argument}>
-                      {arg.argument} ({arg.winRatePct}% win rate)
+                  {statute.statutoryArguments.map((arg) => (
+                    <option key={arg} value={arg}>
+                      {arg}
                     </option>
                   ))}
                 </select>
               </div>
             </div>
 
-            {/* Geospatial Comp & Equity Roll Auto-Discovery + Scatter Plot + Matrix */}
+            {/* SEPARATE EVIDENCE SCREENS: Peer Assessments (Roll) vs Verified Deed Sales */}
             <div className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
               <div className="p-5 border-b border-[#E2E8F0] space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <h3 className="text-sm font-semibold text-[#0F172A]">
-                      Geospatial Comparable & Statutory Equity Graph
-                    </h3>
-                    <p className="text-xs text-[#64748B] mt-0.5">
-                      Subject assessed at <span className="font-mono">${avm.assessedPerSqFt}/SF</span>{' '}
-                      vs. statutory peer median{' '}
-                      <span className="font-mono text-[#2563EB] font-medium">
-                        ${avm.peerMedianAssessedPerSqFt}/SF
-                      </span>
-                    </p>
+                  <div className="inline-flex p-0.5 bg-[#F1F5F9] rounded-md gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setCompEvidenceTab('peers')}
+                      className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
+                        compEvidenceTab === 'peers'
+                          ? 'bg-white text-[#0F172A] shadow-xs'
+                          : 'text-[#64748B] hover:text-[#0F172A]'
+                      }`}
+                    >
+                      Peer Assessments ({compsSummary.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCompEvidenceTab('sales')}
+                      className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
+                        compEvidenceTab === 'sales'
+                          ? 'bg-white text-[#0F172A] shadow-xs'
+                          : 'text-[#64748B] hover:text-[#0F172A]'
+                      }`}
+                    >
+                      Verified Sales ({verifiedSales.length})
+                    </button>
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={discoveringComps}
-                    onClick={handleDiscoverLiveComps}
-                    className="no-print inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F172A] bg-[#F8FAFC] hover:bg-[#F1F5F9] border border-[#E2E8F0] rounded-md transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Compass
-                      className={`w-3.5 h-3.5 text-[#2563EB] ${discoveringComps ? 'animate-spin' : ''}`}
-                    />
-                    <span>
-                      {discoveringComps
-                        ? `Querying ${activeProperty.jurisdiction} Roll...`
-                        : `Discover Live ${activeProperty.jurisdiction} Comps`}
-                    </span>
-                  </button>
+                  {compEvidenceTab === 'peers' ? (
+                    <button
+                      type="button"
+                      disabled={discoveringPeers || activeProperty.jurisdiction === 'Texas'}
+                      onClick={handleDiscoverObservedPeers}
+                      className="no-print inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F172A] bg-[#F8FAFC] hover:bg-[#F1F5F9] disabled:opacity-50 border border-[#E2E8F0] rounded-md transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Compass
+                        className={`w-3.5 h-3.5 text-[#2563EB] ${discoveringPeers ? 'animate-spin' : ''}`}
+                      />
+                      <span>
+                        {activeProperty.jurisdiction === 'Texas'
+                          ? 'TX Bulk Roll Required'
+                          : discoveringPeers
+                            ? `Querying ${activeProperty.jurisdiction}...`
+                            : `Fetch Observed ${activeProperty.jurisdiction} Roll Peers`}
+                      </span>
+                    </button>
+                  ) : (
+                    <div className="no-print flex items-center gap-2 shrink-0">
+                      {activeProperty.jurisdiction === 'NYC' && (
+                        <button
+                          type="button"
+                          disabled={discoveringSales}
+                          onClick={handleDiscoverVerifiedSales}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 rounded-md whitespace-nowrap"
+                        >
+                          <Building2 className="w-3.5 h-3.5" />
+                          <span>
+                            {discoveringSales ? 'Querying DOF Sales...' : 'Fetch NYC DOF Sales (usep-8jbt)'}
+                          </span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setShowAddSaleForm((v) => !v)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#0F172A] bg-[#F8FAFC] hover:bg-[#F1F5F9] border border-[#E2E8F0] rounded-md whitespace-nowrap"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add Sale</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
 
-                {compDiscoveryError && (
-                  <div className="p-2.5 bg-[#FEF2F2] border border-[#FECACA] rounded text-xs text-[#DC2626]">
-                    {compDiscoveryError}
-                  </div>
-                )}
-
-                {compDiscoveryMeta && (
-                  <div className="p-2.5 bg-[#F0FDF4] border border-[#BBF7D0] rounded text-[11px] text-[#15803D] flex flex-wrap items-center justify-between gap-2">
-                    <span>Loaded live equity peers from {compDiscoveryMeta.source}</span>
-                    {compDiscoveryMeta.citations[0] && (
-                      <a
-                        href={compDiscoveryMeta.citations[0].uri}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 underline font-medium"
-                      >
-                        <span>Source Roll</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
-                    )}
-                  </div>
-                )}
-
-                {/* Dual Visuals: Geospatial Distance vs. Assessed $/SF Equity Plot + Bar Comparison */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div>
+                {/* Valuation Basis Bar Chart (only shows approaches with actual observed/entered data) */}
+                {psfComparisonData.length >= 2 && (
+                  <div className="pt-2">
                     <p className="text-[11px] font-medium text-[#64748B] mb-2">
-                      Geospatial Equity Plot (Distance mi vs. Roll $/SF)
+                      Observed & Modeled Valuation Basis Comparison ($/SF)
                     </p>
-                    <div className="h-40">
-                      <ResponsiveContainer width="100%" height={155}>
-                        <ScatterChart margin={{ top: 10, right: 12, left: 0, bottom: 4 }}>
-                          <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" />
-                          <XAxis
-                            type="number"
-                            dataKey="distance"
-                            name="Distance"
-                            unit=" mi"
-                            tick={{ fill: '#64748B', fontSize: 10, fontFamily: 'IBM Plex Mono' }}
-                            axisLine={{ stroke: '#E2E8F0' }}
-                            tickLine={false}
-                          />
-                          <YAxis
-                            type="number"
-                            dataKey="psf"
-                            name="Assessed $/SF"
-                            tickFormatter={(v) => `$${v}`}
-                            tick={{ fill: '#64748B', fontSize: 10, fontFamily: 'IBM Plex Mono' }}
-                            axisLine={false}
-                            tickLine={false}
-                            width={46}
-                          />
-                          <ZAxis type="number" dataKey="sqft" range={[55, 160]} />
-                          <ReferenceLine
-                            y={avm.peerMedianAssessedPerSqFt}
-                            stroke="#2563EB"
-                            strokeDasharray="4 4"
-                          />
-                          <Tooltip
-                            cursor={{ strokeDasharray: '3 3' }}
-                            formatter={(val, name) => [
-                              name === 'Distance' ? `${val} mi` : `$${val}/SF`,
-                              String(name),
-                            ]}
-                            contentStyle={{
-                              backgroundColor: '#FFFFFF',
-                              border: '1px solid #E2E8F0',
-                              borderRadius: '6px',
-                              fontSize: '11px',
-                              fontFamily: 'IBM Plex Mono',
-                            }}
-                          />
-                          <Scatter name="Peer Parcels" data={equityScatterPeers} fill="#2563EB" />
-                          <Scatter name="Subject" data={equityScatterSubject} fill="#DC2626" />
-                        </ScatterChart>
-                      </ResponsiveContainer>
-                    </div>
-                  </div>
-
-                  <div>
-                    <p className="text-[11px] font-medium text-[#64748B] mb-2">
-                      Valuation Basis Comparison ($/SF)
-                    </p>
-                    <div className="h-40">
-                      <ResponsiveContainer width="100%" height={155}>
+                    <div className="h-36">
+                      <ResponsiveContainer width="100%" height={140}>
                         <BarChart
                           data={psfComparisonData}
                           layout="vertical"
-                          margin={{ top: 6, right: 16, left: 8, bottom: 4 }}
+                          margin={{ top: 4, right: 16, left: 8, bottom: 4 }}
                         >
                           <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" horizontal={false} />
                           <XAxis
@@ -882,6 +1166,13 @@ ${activeBrief.riskFlags.map((r) => `- ${r}`).join('\n')}
                             tickLine={false}
                             width={108}
                           />
+                          {avm.assessedPerSqFt !== null && (
+                            <ReferenceLine
+                              x={avm.assessedPerSqFt}
+                              stroke="#DC2626"
+                              strokeDasharray="3 3"
+                            />
+                          )}
                           <Tooltip
                             cursor={{ fill: '#F8FAFC' }}
                             formatter={(val) => [`$${Number(val ?? 0)} / SF`, 'Valuation Basis']}
@@ -893,7 +1184,7 @@ ${activeBrief.riskFlags.map((r) => `- ${r}`).join('\n')}
                               fontFamily: 'IBM Plex Mono',
                             }}
                           />
-                          <Bar dataKey="psf" radius={[0, 3, 3, 0]} barSize={20}>
+                          <Bar dataKey="psf" radius={[0, 3, 3, 0]} barSize={18}>
                             {psfComparisonData.map((entry, index) => (
                               <Cell key={index} fill={entry.fill} />
                             ))}
@@ -902,69 +1193,267 @@ ${activeBrief.riskFlags.map((r) => `- ${r}`).join('\n')}
                       </ResponsiveContainer>
                     </div>
                   </div>
-                </div>
+                )}
+
+                {compEvidenceTab === 'peers' && peerError && (
+                  <div className="p-2.5 bg-[#FEF2F2] border border-[#FECACA] rounded text-xs text-[#DC2626]">
+                    {peerError}
+                  </div>
+                )}
+
+                {compEvidenceTab === 'peers' && peerMeta && (
+                  <div className="p-2.5 bg-[#F0FDF4] border border-[#BBF7D0] rounded text-[11px] text-[#15803D] flex flex-wrap items-center justify-between gap-2">
+                    <span>Observed roll peers loaded from {peerMeta.source} (NOT sales)</span>
+                    {peerMeta.citations[0] && (
+                      <a
+                        href={peerMeta.citations[0].uri}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 underline font-medium"
+                      >
+                        <span>Source Dataset</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
+                  </div>
+                )}
+
+                {compEvidenceTab === 'sales' && salesError && (
+                  <div className="p-2.5 bg-[#FEF2F2] border border-[#FECACA] rounded text-xs text-[#DC2626]">
+                    {salesError}
+                  </div>
+                )}
+
+                {compEvidenceTab === 'sales' && salesNote && (
+                  <div className="p-2.5 bg-[#FFFBEB] border border-[#FDE68A] rounded text-xs text-[#92400E]">
+                    {salesNote}
+                  </div>
+                )}
+
+                {compEvidenceTab === 'sales' && salesMeta && (
+                  <div className="p-2.5 bg-[#F0FDF4] border border-[#BBF7D0] rounded text-[11px] text-[#15803D] flex flex-wrap items-center justify-between gap-2">
+                    <span>Observed recorded deeds loaded from {salesMeta.source}</span>
+                    {salesMeta.citations[0] && (
+                      <a
+                        href={salesMeta.citations[0].uri}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 underline font-medium"
+                      >
+                        <span>DOF Sales Source</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
+                  </div>
+                )}
+
+                {/* Manual Verified Sale Entry Form */}
+                {compEvidenceTab === 'sales' && showAddSaleForm && (
+                  <form
+                    onSubmit={handleAddManualSale}
+                    className="p-3.5 bg-[#F8FAFC] border border-[#E2E8F0] rounded-md grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
+                  >
+                    <div className="sm:col-span-4">
+                      <label className="block text-[11px] text-[#475569] mb-1">Deed Address</label>
+                      <input
+                        type="text"
+                        required
+                        value={saleAddr}
+                        onChange={(e) => setSaleAddr(e.target.value)}
+                        placeholder="e.g. 240 W 35th St"
+                        className="w-full px-2.5 py-1.5 text-xs border border-[#CBD5E1] rounded bg-white"
+                      />
+                    </div>
+                    <div className="sm:col-span-3">
+                      <label className="block text-[11px] text-[#475569] mb-1">Sale Price ($)</label>
+                      <input
+                        type="number"
+                        required
+                        min={100000}
+                        value={salePrice}
+                        onChange={(e) => setSalePrice(e.target.value)}
+                        placeholder="38500000"
+                        className="w-full px-2.5 py-1.5 text-xs font-mono border border-[#CBD5E1] rounded bg-white"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] text-[#475569] mb-1">Gross SF</label>
+                      <input
+                        type="number"
+                        required
+                        min={1000}
+                        value={saleSf}
+                        onChange={(e) => setSaleSf(e.target.value)}
+                        placeholder="135000"
+                        className="w-full px-2.5 py-1.5 text-xs font-mono border border-[#CBD5E1] rounded bg-white"
+                      />
+                    </div>
+                    <div className="sm:col-span-3 flex gap-1.5">
+                      <input
+                        type="date"
+                        value={saleDate}
+                        onChange={(e) => setSaleDate(e.target.value)}
+                        className="w-full px-2 py-1.5 text-xs font-mono border border-[#CBD5E1] rounded bg-white"
+                      />
+                      <button
+                        type="submit"
+                        className="px-3 py-1.5 text-xs font-medium text-white bg-[#0F172A] rounded whitespace-nowrap"
+                      >
+                        Add
+                      </button>
+                    </div>
+                  </form>
+                )}
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[11px] font-medium text-[#64748B]">
-                      <th className="py-2.5 px-4">Comparable Address</th>
-                      <th className="py-2.5 px-3 text-right">Dist.</th>
-                      <th className="py-2.5 px-3 text-right">Gross SF</th>
-                      <th className="py-2.5 px-3 text-right">Sale $/SF</th>
-                      <th className="py-2.5 px-3 text-right">Roll $/SF</th>
-                      <th className="py-2.5 px-3 text-right">Cap Rate</th>
-                      <th className="py-2.5 px-4 text-right">Adj.</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E2E8F0] font-mono tabular-nums">
-                    {compsSummary.map((comp) => (
-                      <tr key={comp.id} className="hover:bg-[#F8FAFC]">
-                        <td className="py-2.5 px-4 font-sans font-medium text-[#0F172A]">
-                          {comp.address}
-                          <span className="block text-[11px] text-[#64748B] font-normal">
-                            Built {comp.yearBuilt}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-3 text-right text-[#475569]">
-                          {comp.distanceMiles.toFixed(1)} mi
-                        </td>
-                        <td className="py-2.5 px-3 text-right text-[#475569]">
-                          {formatNumber(comp.grossSqFt)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right text-[#0F172A]">
-                          ${comp.salePricePerSqFt}
-                        </td>
-                        <td className="py-2.5 px-3 text-right text-[#2563EB] font-medium">
-                          ${comp.assessedPerSqFt}
-                        </td>
-                        <td className="py-2.5 px-3 text-right text-[#475569]">
-                          {comp.capRate.toFixed(2)}%
-                        </td>
-                        <td className="py-2.5 px-4 text-right text-[#475569]">
-                          {comp.adjustmentPct > 0
-                            ? `+${comp.adjustmentPct}%`
-                            : `${comp.adjustmentPct}%`}
-                        </td>
+              {/* Table Content: Peer Assessments vs Verified Deed Sales */}
+              {compEvidenceTab === 'peers' ? (
+                compsSummary.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-[#64748B] space-y-1.5">
+                    <p className="font-medium text-[#0F172A]">No Observed Peer Roll Records Loaded</p>
+                    <p>
+                      Click <strong>Fetch Observed {activeProperty.jurisdiction} Roll Peers</strong>{' '}
+                      above to query real county assessment uniformity peers. Cadastral never
+                      generates synthetic comparables.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[11px] font-medium text-[#64748B]">
+                          <th className="py-2.5 px-4">Observed Roll Parcel</th>
+                          <th className="py-2.5 px-3 text-right">Gross SF</th>
+                          <th className="py-2.5 px-3 text-right">Roll FMV</th>
+                          <th className="py-2.5 px-3 text-right">
+                            {activeProperty.jurisdiction === 'Cook County'
+                              ? 'BOR Final FMV'
+                              : 'Roll $/SF'}
+                          </th>
+                          <th className="py-2.5 px-4 text-right">Source / Cut</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E2E8F0] font-mono tabular-nums">
+                        {compsSummary.map((comp) => (
+                          <tr key={comp.id} className="hover:bg-[#F8FAFC]">
+                            <td className="py-2.5 px-4 font-sans">
+                              <p className="font-medium text-[#0F172A]">{comp.address}</p>
+                              <p className="text-[11px] text-[#64748B] font-mono">
+                                {comp.parcelId ?? comp.id}
+                                {comp.yearBuilt ? ` · Built ${comp.yearBuilt}` : ''}
+                                {comp.buildingClass ? ` · Cls ${comp.buildingClass}` : ''}
+                              </p>
+                            </td>
+                            <td className="py-2.5 px-3 text-right text-[#475569]">
+                              {comp.grossSqFt ? formatNumber(comp.grossSqFt) : 'Not on roll'}
+                            </td>
+                            <td className="py-2.5 px-3 text-right text-[#0F172A]">
+                              {comp.rollMarketValue
+                                ? formatCurrency(comp.rollMarketValue, true)
+                                : '—'}
+                            </td>
+                            <td className="py-2.5 px-3 text-right text-[#2563EB] font-medium">
+                              {activeProperty.jurisdiction === 'Cook County'
+                                ? comp.borFinalMarketValue
+                                  ? formatCurrency(comp.borFinalMarketValue, true)
+                                  : '—'
+                                : comp.assessedPerSqFt
+                                  ? `$${comp.assessedPerSqFt}/SF`
+                                  : '—'}
+                            </td>
+                            <td className="py-2.5 px-4 text-right text-[11px]">
+                              {typeof comp.borReductionPct === 'number' ? (
+                                <span className="text-[#16A34A] font-semibold">
+                                  -{comp.borReductionPct}% BOR cut
+                                </span>
+                              ) : (
+                                <span className="text-[#15803D]">
+                                  {comp.sourceLabel ?? 'Observed Roll'}
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )
+              ) : verifiedSales.length === 0 ? (
+                <div className="p-8 text-center text-xs text-[#64748B] space-y-1.5">
+                  <p className="font-medium text-[#0F172A]">No Verified Deed Sales Loaded</p>
+                  <p>
+                    {activeProperty.jurisdiction === 'NYC'
+                      ? 'Click "Fetch NYC DOF Sales (usep-8jbt)" above to pull real recorded commercial deed trades, or add verified closings manually.'
+                      : 'Sales Comparison stays excluded (0% weight) until real arm’s-length deed sales are entered manually.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[11px] font-medium text-[#64748B]">
+                        <th className="py-2.5 px-4">Recorded Sale Property</th>
+                        <th className="py-2.5 px-3 text-right">Sale Date</th>
+                        <th className="py-2.5 px-3 text-right">Deed Price</th>
+                        <th className="py-2.5 px-3 text-right">Gross SF</th>
+                        <th className="py-2.5 px-3 text-right">Sale $/SF</th>
+                        <th className="py-2.5 px-4 text-right">Remove</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-[#E2E8F0] font-mono tabular-nums">
+                      {verifiedSales.map((sale) => (
+                        <tr key={sale.id} className="hover:bg-[#F8FAFC]">
+                          <td className="py-2.5 px-4 font-sans">
+                            <p className="font-medium text-[#0F172A]">{sale.address}</p>
+                            <p className="text-[11px] text-[#64748B]">
+                              {sale.neighborhood ? `${sale.neighborhood} · ` : ''}
+                              {sale.sourceLabel ?? 'Verified Sale'}
+                            </p>
+                          </td>
+                          <td className="py-2.5 px-3 text-right text-[#475569]">
+                            {sale.saleDate ?? 'Recorded'}
+                          </td>
+                          <td className="py-2.5 px-3 text-right text-[#0F172A]">
+                            {sale.salePrice ? formatCurrency(sale.salePrice, true) : '—'}
+                          </td>
+                          <td className="py-2.5 px-3 text-right text-[#475569]">
+                            {sale.grossSqFt ? formatNumber(sale.grossSqFt) : '—'}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-semibold text-[#16A34A]">
+                            {sale.salePricePerSqFt ? `$${sale.salePricePerSqFt}` : '—'}
+                          </td>
+                          <td className="py-2.5 px-4 text-right">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setVerifiedSales((prev) => prev.filter((s) => s.id !== sale.id))
+                              }
+                              aria-label={`Remove ${sale.address}`}
+                              className="p-1 text-[#94A3B8] hover:text-[#DC2626]"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Right Column: AI AVM Appeal Brief & Evidence Packet */}
+          {/* Right Column: Provenance-Strict AI Valuation Memorandum */}
           <div className="xl:col-span-5 bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
             <div className="p-5 border-b border-[#E2E8F0]">
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h2 className="text-sm font-semibold text-[#0F172A]">
-                    AI Automated Valuation & Appeal Brief
+                    Provenance-Tagged AI Valuation Brief
                   </h2>
                   <p className="text-xs text-[#64748B] mt-0.5">
-                    Filing-ready memorandum grounded in {jBench.boardName} rules
+                    Cites exact provenance ([Observed] / [User-Entered] / [Missing]) under{' '}
+                    {statute.boardName}
                   </p>
                 </div>
                 <button
@@ -976,7 +1465,7 @@ ${activeBrief.riskFlags.map((r) => `- ${r}`).join('\n')}
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>
                     {generatingBrief
-                      ? 'Drafting Brief...'
+                      ? 'Drafting Memo...'
                       : activeBrief
                         ? 'Regenerate Brief'
                         : 'Generate AI Brief'}
@@ -1001,7 +1490,7 @@ ${activeBrief.riskFlags.map((r) => `- ${r}`).join('\n')}
                     {propertyBriefHistory.map((b) => (
                       <option key={b.id} value={b.id}>
                         {new Date(b.createdAt).toLocaleDateString()} · AVM{' '}
-                        {formatCurrency(b.modeledAvmValue, true)}
+                        {b.modeledAvmValue > 0 ? formatCurrency(b.modeledAvmValue, true) : 'Screening'}
                       </option>
                     ))}
                   </select>
@@ -1033,8 +1522,9 @@ ${activeBrief.riskFlags.map((r) => `- ${r}`).join('\n')}
               <div className="p-5 space-y-5">
                 <div className="no-print flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-[#E2E8F0]">
                   <span className="font-mono text-[11px] text-[#64748B] tabular-nums">
-                    AVM {formatCurrency(activeBrief.modeledAvmValue, true)} · Saves{' '}
-                    {formatCurrency(activeBrief.estimatedTaxSavings)}/yr
+                    {activeBrief.modeledAvmValue > 0
+                      ? `AVM ${formatCurrency(activeBrief.modeledAvmValue, true)} · Saves ${formatCurrency(activeBrief.estimatedTaxSavings)}/yr`
+                      : 'Preliminary Screening Memo'}
                   </span>
                   <div className="flex items-center gap-1.5">
                     {!briefSaved && (
@@ -1081,49 +1571,47 @@ ${activeBrief.riskFlags.map((r) => `- ${r}`).join('\n')}
 
                   <div className="pt-3 border-t border-[#E2E8F0]">
                     <h3 className="text-xs font-semibold text-[#0F172A] mb-1.5">
-                      02. Tri-Approach Reconciliation
+                      02. Approach Reconciliation & Data Coverage
                     </h3>
                     <p className="whitespace-pre-line">{activeBrief.valuationReconciliation}</p>
                   </div>
 
                   <div className="pt-3 border-t border-[#E2E8F0]">
                     <h3 className="text-xs font-semibold text-[#0F172A] mb-1.5">
-                      03. Recommended Primary Board Argument
+                      03. Recommended Strategy
                     </h3>
-                    <p className="p-3 bg-[#F8FAFC] border border-[#E2E8F0] rounded text-[#0F172A]">
-                      {activeBrief.recommendedArgument}
-                    </p>
+                    <p>{activeBrief.recommendedArgument}</p>
                   </div>
 
                   <div className="pt-3 border-t border-[#E2E8F0]">
                     <h3 className="text-xs font-semibold text-[#0F172A] mb-1.5">
-                      04. Statutory & Procedural Citations
+                      04. Statutory Citations ({activeProperty.jurisdiction})
                     </h3>
-                    <ul className="space-y-1 list-disc list-inside text-[#475569]">
-                      {activeBrief.statutoryCitations.map((item, idx) => (
-                        <li key={idx}>{item}</li>
+                    <ul className="list-disc list-inside space-y-1 text-[#475569]">
+                      {activeBrief.statutoryCitations.map((cite, idx) => (
+                        <li key={idx}>{cite}</li>
                       ))}
                     </ul>
                   </div>
 
                   <div className="pt-3 border-t border-[#E2E8F0]">
                     <h3 className="text-xs font-semibold text-[#0F172A] mb-1.5">
-                      05. Hearing Officer & Counsel Talking Points
+                      05. Key Underwriting & Hearing Points
                     </h3>
-                    <ol className="space-y-1.5 list-decimal list-inside text-[#475569]">
-                      {activeBrief.hearingTalkingPoints.map((item, idx) => (
-                        <li key={idx}>{item}</li>
+                    <ul className="list-disc list-inside space-y-1 text-[#475569]">
+                      {activeBrief.hearingTalkingPoints.map((pt, idx) => (
+                        <li key={idx}>{pt}</li>
                       ))}
-                    </ol>
+                    </ul>
                   </div>
 
                   <div className="pt-3 border-t border-[#E2E8F0]">
                     <h3 className="text-xs font-semibold text-[#DC2626] mb-1.5">
-                      06. Assessor Counterarguments & Risk Flags
+                      06. Risk Flags & Evidentiary Gaps
                     </h3>
-                    <ul className="space-y-1 list-disc list-inside text-[#475569]">
-                      {activeBrief.riskFlags.map((item, idx) => (
-                        <li key={idx}>{item}</li>
+                    <ul className="list-disc list-inside space-y-1 text-[#475569]">
+                      {activeBrief.riskFlags.map((flag, idx) => (
+                        <li key={idx}>{flag}</li>
                       ))}
                     </ul>
                   </div>
@@ -1133,12 +1621,12 @@ ${activeBrief.riskFlags.map((r) => `- ${r}`).join('\n')}
               <div className="p-8 text-center space-y-3">
                 <FileText className="w-8 h-8 text-[#94A3B8] mx-auto" />
                 <h3 className="text-sm font-semibold text-[#0F172A]">
-                  Ready to Draft Institutional Appeal Brief
+                  Generate Provenance-Audited Valuation Memo
                 </h3>
-                <p className="text-xs text-[#64748B] leading-relaxed max-w-sm mx-auto">
-                  Click <strong>Generate AI Brief</strong> to synthesize your live tri-approach AVM
-                  calculations, comparable matrix, and {activeProperty.jurisdiction} hearing
-                  precedents into a filing-ready CFO and attorney memorandum.
+                <p className="text-xs text-[#64748B] max-w-sm mx-auto leading-relaxed">
+                  Drafts an institutional brief that explicitly tags every observed, user-entered,
+                  estimated, and missing figure — and honestly advises Hold or Screening Only when
+                  warranted.
                 </p>
               </div>
             )}

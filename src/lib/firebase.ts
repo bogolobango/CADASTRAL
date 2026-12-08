@@ -173,7 +173,7 @@ export async function ensureUserWorkspace(
 }
 
 function buildSanitizedPropertyPayload(uid: string, prop: PropertyAsset) {
-  return {
+  const payload: Record<string, unknown> = {
     ownerId: sanitizeId(uid),
     parcelId: clampString(prop.parcelId, 64, 'PARCEL-000'),
     name: clampString(prop.name, 140, 'Untitled Asset'),
@@ -181,8 +181,8 @@ function buildSanitizedPropertyPayload(uid: string, prop: PropertyAsset) {
     jurisdiction: prop.jurisdiction,
     submarket: clampString(prop.submarket, 80, 'Primary Submarket'),
     assetClass: prop.assetClass,
-    grossSqFt: clampNumber(prop.grossSqFt, 100, 50_000_000),
-    yearBuilt: Math.round(clampNumber(prop.yearBuilt, 1800, 2035)),
+    grossSqFt: clampNumber(prop.grossSqFt, 0, 50_000_000),
+    yearBuilt: Math.round(clampNumber(prop.yearBuilt, 0, 2035)),
     assessedValue: clampNumber(prop.assessedValue, 1000, 50_000_000_000),
     priorAssessedValue: clampNumber(prop.priorAssessedValue, 0, 50_000_000_000),
     effectiveTaxRate: clampNumber(prop.effectiveTaxRate, 0.1, 25),
@@ -200,8 +200,13 @@ function buildSanitizedPropertyPayload(uid: string, prop: PropertyAsset) {
     filingDeadline: clampString(prop.filingDeadline, 24, '2027-03-01'),
     primaryArgument: (prop.primaryArgument || '').trim().slice(0, 80),
     realizedReduction: clampNumber(prop.realizedReduction, 0, 50_000_000_000),
-    compsSummary: (prop.compsSummary || []).slice(0, 8),
+    compsSummary: (prop.compsSummary || []).slice(0, 12),
+    verifiedSales: (prop.verifiedSales || []).slice(0, 12),
   };
+  if (prop.dataProvenance) {
+    payload.dataProvenance = prop.dataProvenance;
+  }
+  return payload;
 }
 
 export async function loadUserProperties(uid: string): Promise<PropertyAsset[]> {
@@ -226,15 +231,15 @@ export async function loadUserProperties(uid: string): Promise<PropertyAsset[]> 
         jurisdiction: data.jurisdiction,
         submarket: String(data.submarket),
         assetClass: data.assetClass,
-        grossSqFt: Number(data.grossSqFt),
-        yearBuilt: Number(data.yearBuilt),
+        grossSqFt: Number(data.grossSqFt ?? 0),
+        yearBuilt: Number(data.yearBuilt ?? 0),
         assessedValue: Number(data.assessedValue),
-        priorAssessedValue: Number(data.priorAssessedValue),
+        priorAssessedValue: Number(data.priorAssessedValue ?? 0),
         effectiveTaxRate: Number(data.effectiveTaxRate),
-        noi: Number(data.noi),
+        noi: Number(data.noi ?? 0),
         marketCapRate: Number(data.marketCapRate),
-        vacancyRate: Number(data.vacancyRate),
-        expenseRatio: Number(data.expenseRatio),
+        vacancyRate: Number(data.vacancyRate ?? 0),
+        expenseRatio: Number(data.expenseRatio ?? 0),
         weightIncome: Number(data.weightIncome),
         weightComps: Number(data.weightComps),
         weightEquity: Number(data.weightEquity),
@@ -246,6 +251,8 @@ export async function loadUserProperties(uid: string): Promise<PropertyAsset[]> 
         primaryArgument: String(data.primaryArgument ?? ''),
         realizedReduction: Number(data.realizedReduction ?? 0),
         compsSummary: Array.isArray(data.compsSummary) ? data.compsSummary : [],
+        verifiedSales: Array.isArray(data.verifiedSales) ? data.verifiedSales : [],
+        dataProvenance: data.dataProvenance ?? undefined,
         createdAt: toIsoDate(data.createdAt),
         updatedAt: toIsoDate(data.updatedAt),
       } as PropertyAsset;
@@ -325,11 +332,14 @@ export async function updateCloudPropertyAvm(
     marketCapRate: number;
     vacancyRate: number;
     expenseRatio: number;
+    grossSqFt?: number;
     weightIncome: number;
     weightComps: number;
     weightEquity: number;
     primaryArgument: string;
     compsSummary?: PropertyAsset['compsSummary'];
+    verifiedSales?: PropertyAsset['verifiedSales'];
+    dataProvenance?: PropertyAsset['dataProvenance'];
   }
 ): Promise<void> {
   const safeUid = sanitizeId(uid);
@@ -347,8 +357,17 @@ export async function updateCloudPropertyAvm(
       primaryArgument: (updates.primaryArgument || '').trim().slice(0, 80),
       updatedAt: serverTimestamp(),
     };
+    if (typeof updates.grossSqFt === 'number') {
+      payload.grossSqFt = clampNumber(updates.grossSqFt, 0, 50_000_000);
+    }
     if (Array.isArray(updates.compsSummary)) {
-      payload.compsSummary = updates.compsSummary.slice(0, 8);
+      payload.compsSummary = updates.compsSummary.slice(0, 12);
+    }
+    if (Array.isArray(updates.verifiedSales)) {
+      payload.verifiedSales = updates.verifiedSales.slice(0, 12);
+    }
+    if (updates.dataProvenance) {
+      payload.dataProvenance = updates.dataProvenance;
     }
     await updateDoc(doc(db, 'users', safeUid, 'properties', safePropId), payload);
   } catch (error) {

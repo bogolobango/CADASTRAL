@@ -93,7 +93,7 @@ export function PortfolioOverview({
           return b.avm.grossAnnualTaxSavings - a.avm.grossAnnualTaxSavings;
         }
         if (sortBy === 'variance') {
-          return b.avm.overAssessmentPct - a.avm.overAssessmentPct;
+          return (b.avm.overAssessmentPct ?? -999) - (a.avm.overAssessmentPct ?? -999);
         }
         if (sortBy === 'assessed') {
           return b.property.assessedValue - a.property.assessedValue;
@@ -104,30 +104,48 @@ export function PortfolioOverview({
 
   const totals = useMemo(() => {
     let assessed = 0;
+    let valuedRollAssessed = 0;
     let avmVal = 0;
     let grossSavings = 0;
     let netSavings = 0;
     let equityLift = 0;
     let strongCount = 0;
+    let holdCount = 0;
+    let screeningCount = 0;
+    let valuedCount = 0;
 
     for (const item of enriched) {
       assessed += item.property.assessedValue;
-      avmVal += item.avm.blendedAvmValue;
-      grossSavings += item.avm.grossAnnualTaxSavings;
-      netSavings += item.avm.netCfoSavings;
-      equityLift += item.avm.impliedEquityLift;
-      if (item.avm.recommendation === 'Strong File') strongCount++;
+      if (item.avm.valuationMode === 'full_valuation' && item.avm.blendedAvmValue !== null) {
+        valuedCount++;
+        valuedRollAssessed += item.property.assessedValue;
+        avmVal += item.avm.blendedAvmValue;
+        grossSavings += item.avm.grossAnnualTaxSavings;
+        netSavings += item.avm.netCfoSavings;
+        equityLift += item.avm.impliedEquityLift;
+        if (item.avm.recommendation === 'Strong File') strongCount++;
+        if (item.avm.recommendation === 'Hold') holdCount++;
+      } else {
+        screeningCount++;
+      }
     }
 
-    const avgOverAssessment = assessed > 0 ? ((Math.max(0, assessed - avmVal)) / assessed) * 100 : 0;
+    const avgOverAssessment =
+      valuedRollAssessed > 0
+        ? ((valuedRollAssessed - avmVal) / valuedRollAssessed) * 100
+        : null;
 
     return {
       assessed,
+      valuedRollAssessed,
       avmVal,
       grossSavings,
       netSavings,
       equityLift,
       strongCount,
+      holdCount,
+      screeningCount,
+      valuedCount,
       avgOverAssessment,
     };
   }, [enriched]);
@@ -135,11 +153,13 @@ export function PortfolioOverview({
   const jurisdictionChartData = useMemo(() => {
     const markets: Jurisdiction[] = ['NYC', 'Cook County', 'Texas'];
     return markets.map((market) => {
-      const subset = enriched.filter((e) => e.property.jurisdiction === market);
+      const subset = enriched.filter(
+        (e) => e.property.jurisdiction === market && e.avm.valuationMode === 'full_valuation'
+      );
       const assessedM =
         subset.reduce((sum, s) => sum + s.property.assessedValue, 0) / 1_000_000;
       const avmM =
-        subset.reduce((sum, s) => sum + s.avm.blendedAvmValue, 0) / 1_000_000;
+        subset.reduce((sum, s) => sum + (s.avm.blendedAvmValue ?? 0), 0) / 1_000_000;
       const savingsK =
         subset.reduce((sum, s) => sum + s.avm.grossAnnualTaxSavings, 0) / 1_000;
       return {
@@ -154,7 +174,10 @@ export function PortfolioOverview({
 
   const upcomingDeadlines = useMemo(() => {
     return enriched
-      .filter(({ property }) => property.appealStage !== 'Decided')
+      .filter(
+        ({ property, avm }) =>
+          property.appealStage !== 'Decided' && avm.recommendation !== 'Hold'
+      )
       .map(({ property, avm }) => ({
         property,
         avm,
@@ -171,7 +194,7 @@ export function PortfolioOverview({
     try {
       const topProperties = [...enriched]
         .sort((a, b) => b.avm.grossAnnualTaxSavings - a.avm.grossAnnualTaxSavings)
-        .slice(0, 6)
+        .slice(0, 8)
         .map(({ property, avm }) => ({
           name: property.name,
           jurisdiction: property.jurisdiction,
@@ -182,6 +205,8 @@ export function PortfolioOverview({
           grossAnnualTaxSavings: avm.grossAnnualTaxSavings,
           filingDeadline: property.filingDeadline,
           appealStage: property.appealStage,
+          valuationMode: avm.valuationMode,
+          recommendation: avm.recommendation,
         }));
 
       const res = await fetch('/api/avm/portfolio-memo', {
@@ -190,7 +215,11 @@ export function PortfolioOverview({
         body: JSON.stringify({
           summary: {
             assetCount: enriched.length,
+            valuedAssetCount: totals.valuedCount,
+            screeningOnlyCount: totals.screeningCount,
+            holdCount: totals.holdCount,
             totalAssessedValue: totals.assessed,
+            valuedRollAssessed: totals.valuedRollAssessed,
             totalAvmFairValue: totals.avmVal,
             grossAnnualTaxSavings: totals.grossSavings,
             netCfoSavings: totals.netSavings,
@@ -280,22 +309,31 @@ export function PortfolioOverview({
         className="bg-white border border-[#E2E8F0] rounded-lg grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#E2E8F0]"
       >
         <div className="p-5">
-          <p className="text-xs font-medium text-[#64748B]">Total Assessed Roll Value</p>
+          <p className="text-xs font-medium text-[#64748B]">Total Roll Full Market Value</p>
           <p className="mt-2 font-mono text-2xl font-semibold text-[#0F172A] tabular-nums">
             {formatCurrency(totals.assessed, true)}
           </p>
           <p className="mt-1.5 text-xs text-[#64748B] tabular-nums">
-            {properties.length} assets · {totals.strongCount} flagged Strong File
+            {properties.length} assets · {totals.strongCount} Strong File · {totals.holdCount} Hold
+            {totals.screeningCount > 0 ? ` · ${totals.screeningCount} Screening` : ''}
           </p>
         </div>
 
         <div className="p-5">
-          <p className="text-xs font-medium text-[#64748B]">Blended AVM Fair Market Value</p>
+          <p className="text-xs font-medium text-[#64748B]">Valued AVM Fair Market Value</p>
           <p className="mt-2 font-mono text-2xl font-semibold text-[#0F172A] tabular-nums">
-            {formatCurrency(totals.avmVal, true)}
+            {totals.valuedCount > 0 ? formatCurrency(totals.avmVal, true) : '—'}
           </p>
-          <p className="mt-1.5 text-xs text-[#DC2626] font-medium tabular-nums">
-            +{totals.avgOverAssessment.toFixed(1)}% weighted over-assessment
+          <p
+            className={`mt-1.5 text-xs font-medium tabular-nums ${
+              totals.avgOverAssessment !== null && totals.avgOverAssessment > 0
+                ? 'text-[#DC2626]'
+                : 'text-[#64748B]'
+            }`}
+          >
+            {totals.avgOverAssessment !== null
+              ? `${totals.avgOverAssessment >= 0 ? '+' : ''}${totals.avgOverAssessment.toFixed(1)}% weighted spread (${totals.valuedCount} valued)`
+              : 'Enter T12 NOI or sales to value'}
           </p>
         </div>
 
@@ -305,7 +343,7 @@ export function PortfolioOverview({
             {formatCurrency(totals.grossSavings)}
           </p>
           <p className="mt-1.5 text-xs text-[#475569] tabular-nums">
-            Net CFO Year-1: {formatCurrency(totals.netSavings)}
+            Net CFO Year-1: {formatCurrency(totals.netSavings)} (valued only)
           </p>
         </div>
 
@@ -315,7 +353,7 @@ export function PortfolioOverview({
             {formatCurrency(totals.equityLift, true)}
           </p>
           <p className="mt-1.5 text-xs text-[#64748B]">
-            Tax savings capitalized at asset cap rates
+            Estimated · Excludes Hold &amp; Screening assets
           </p>
         </div>
       </section>
@@ -395,16 +433,16 @@ export function PortfolioOverview({
           <div className="flex items-start justify-between gap-4 mb-4">
             <div>
               <h2 className="text-sm font-semibold text-[#0F172A]">
-                Assessed Roll vs. AVM Fair Value by Market
+                Roll Full Market Value vs. AVM Fair Value by Market
               </h2>
               <p className="text-xs text-[#64748B] mt-0.5">
-                Aggregate market valuations ($M) showing recoverable assessment gap
+                Valued properties only ($M); screening-only parcels without NOI are excluded
               </p>
             </div>
             <div className="flex items-center gap-4 text-xs text-[#64748B] shrink-0">
               <span className="flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-xs bg-[#CBD5E1]" />
-                Assessed Roll
+                Roll FMV
               </span>
               <span className="flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-xs bg-[#2563EB]" />
@@ -487,8 +525,16 @@ export function PortfolioOverview({
                     </p>
                   </div>
                   <div className="text-right shrink-0">
-                    <p className="font-mono text-xs font-semibold text-[#16A34A] tabular-nums">
-                      {formatCurrency(avm.grossAnnualTaxSavings)}/yr
+                    <p
+                      className={`font-mono text-xs font-semibold tabular-nums ${
+                        avm.valuationMode === 'screening_only'
+                          ? 'text-[#D97706]'
+                          : 'text-[#16A34A]'
+                      }`}
+                    >
+                      {avm.valuationMode === 'screening_only'
+                        ? 'Needs NOI'
+                        : `${formatCurrency(avm.grossAnnualTaxSavings)}/yr`}
                     </p>
                     <p
                       className={`font-mono text-[11px] tabular-nums mt-0.5 ${
@@ -576,11 +622,11 @@ export function PortfolioOverview({
               <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-medium text-[#64748B]">
                 <th className="py-2.5 px-4">Property & Parcel</th>
                 <th className="py-2.5 px-3">Market & Class</th>
-                <th className="py-2.5 px-3 text-right">Assessed Roll</th>
+                <th className="py-2.5 px-3 text-right">Roll FMV (100%)</th>
                 <th className="py-2.5 px-3 text-right">AVM Fair Value</th>
-                <th className="py-2.5 px-3 text-right">Over-Assessed</th>
+                <th className="py-2.5 px-3 text-right">Roll vs. AVM</th>
                 <th className="py-2.5 px-3 text-right">Est. Tax Savings</th>
-                <th className="py-2.5 px-3">Decision & Stage</th>
+                <th className="py-2.5 px-3">Decision &amp; Stage</th>
                 <th className="py-2.5 px-4 text-right">Action</th>
               </tr>
             </thead>
@@ -611,39 +657,70 @@ export function PortfolioOverview({
                   <td className="py-3 px-3 text-right font-mono tabular-nums text-[#0F172A]">
                     <p>{formatCurrency(property.assessedValue, true)}</p>
                     <p className="text-[11px] text-[#64748B] mt-0.5">
-                      YoY {avm.yoyAssessmentJumpPct >= 0 ? '+' : ''}
-                      {avm.yoyAssessmentJumpPct}%
+                      {avm.yoyAssessmentJumpPct !== null
+                        ? `YoY ${avm.yoyAssessmentJumpPct >= 0 ? '+' : ''}${avm.yoyAssessmentJumpPct}%`
+                        : 'Prior roll missing'}
                     </p>
                   </td>
                   <td className="py-3 px-3 text-right font-mono tabular-nums text-[#0F172A]">
-                    <p>{formatCurrency(avm.blendedAvmValue, true)}</p>
-                    <p className="text-[11px] text-[#64748B] mt-0.5">
-                      ${avm.avmPerSqFt}/SF
-                    </p>
+                    {avm.blendedAvmValue !== null ? (
+                      <>
+                        <p>{formatCurrency(avm.blendedAvmValue, true)}</p>
+                        <p className="text-[11px] text-[#64748B] mt-0.5">
+                          {avm.avmPerSqFt !== null ? `$${avm.avmPerSqFt}/SF` : 'SF missing'}
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <p className="text-[#D97706] font-sans font-medium">Screening Only</p>
+                        <p className="text-[11px] text-[#64748B] font-sans mt-0.5">Enter NOI</p>
+                      </>
+                    )}
                   </td>
                   <td className="py-3 px-3 text-right font-mono tabular-nums">
-                    <span
-                      className={
-                        avm.overAssessmentPct >= 8.5
-                          ? 'text-[#DC2626] font-semibold'
-                          : avm.overAssessmentPct >= 4.5
-                            ? 'text-[#D97706] font-medium'
-                            : 'text-[#64748B]'
-                      }
-                    >
-                      +{avm.overAssessmentPct.toFixed(1)}%
-                    </span>
-                    <p className="text-[11px] text-[#64748B] mt-0.5">
-                      {formatCurrency(avm.indicatedReduction, true)} gap
-                    </p>
+                    {avm.overAssessmentPct !== null ? (
+                      <>
+                        <span
+                          className={
+                            avm.overAssessmentPct >= 8.5
+                              ? 'text-[#DC2626] font-semibold'
+                              : avm.overAssessmentPct >= 4.5
+                                ? 'text-[#D97706] font-medium'
+                                : avm.overAssessmentPct <= 0
+                                  ? 'text-[#16A34A] font-medium'
+                                  : 'text-[#64748B]'
+                          }
+                        >
+                          {avm.overAssessmentPct >= 0 ? '+' : ''}
+                          {avm.overAssessmentPct.toFixed(1)}%
+                        </span>
+                        <p className="text-[11px] text-[#64748B] mt-0.5">
+                          {avm.indicatedReduction > 0
+                            ? `${formatCurrency(avm.indicatedReduction, true)} gap`
+                            : 'Fair / under-assessed'}
+                        </p>
+                      </>
+                    ) : (
+                      <span className="text-[#94A3B8]">—</span>
+                    )}
                   </td>
                   <td className="py-3 px-3 text-right font-mono tabular-nums">
-                    <p className="font-semibold text-[#16A34A]">
-                      {formatCurrency(avm.grossAnnualTaxSavings)}
-                    </p>
-                    <p className="text-[11px] text-[#64748B] mt-0.5">
-                      Net {formatCurrency(avm.netCfoSavings)}
-                    </p>
+                    {avm.valuationMode === 'screening_only' ? (
+                      <p className="text-[#94A3B8]">—</p>
+                    ) : (
+                      <>
+                        <p
+                          className={`font-semibold ${
+                            avm.grossAnnualTaxSavings > 0 ? 'text-[#16A34A]' : 'text-[#64748B]'
+                          }`}
+                        >
+                          {formatCurrency(avm.grossAnnualTaxSavings)}
+                        </p>
+                        <p className="text-[11px] text-[#64748B] mt-0.5">
+                          Net {formatCurrency(avm.netCfoSavings)}
+                        </p>
+                      </>
+                    )}
                   </td>
                   <td className="py-3 px-3 text-[#475569]">
                     <p
@@ -652,7 +729,9 @@ export function PortfolioOverview({
                           ? 'text-[#16A34A]'
                           : avm.recommendation === 'Selective Review'
                             ? 'text-[#D97706]'
-                            : 'text-[#64748B]'
+                            : avm.recommendation === 'Screening Only (Enter NOI)'
+                              ? 'text-[#D97706]'
+                              : 'text-[#64748B]'
                       }`}
                     >
                       {avm.recommendation}

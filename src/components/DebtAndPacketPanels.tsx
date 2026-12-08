@@ -402,13 +402,23 @@ export function StatutoryFilingPanel({
           </div>
         </div>
 
+        {packet.readinessWarning && (
+          <div className="mx-5 mt-4 p-3 bg-[#FFFBEB] border border-[#FDE68A] rounded text-xs text-[#92400E]">
+            <strong>Filing Gate Notice: </strong>
+            {packet.readinessWarning}
+          </div>
+        )}
+
         <div className="divide-y divide-[#E2E8F0]">
           {packet.fields.map((field, idx) => (
             <div
               key={idx}
               className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
             >
-              <span className="text-[#64748B] font-medium">{field.label}</span>
+              <div className="flex items-center gap-2">
+                <span className="text-[#64748B] font-medium">{field.label}</span>
+                <span className="text-[10px] font-mono text-[#94A3B8]">[{field.provenance}]</span>
+              </div>
               <span className="font-mono font-semibold text-[#0F172A] tabular-nums sm:text-right">
                 {field.value}
               </span>
@@ -460,17 +470,19 @@ export function StatutoryFilingPanel({
             </p>
             <button
               type="button"
-              disabled={handingOff || property.appealStage === 'Attorney Review'}
+              disabled={handingOff || !packet.isReadyToFile || property.appealStage === 'Attorney Review'}
               onClick={handleCounselHandoff}
-              className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-55 rounded-md transition-colors whitespace-nowrap"
+              className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-50 rounded-md transition-colors whitespace-nowrap"
             >
               <FileCheck2 className="w-4 h-4" />
               <span>
-                {property.appealStage === 'Attorney Review'
-                  ? 'Queued for Attorney Review'
-                  : handingOff
-                    ? 'Updating Pipeline...'
-                    : 'Send Packet to Attorney Review'}
+                {!packet.isReadyToFile
+                  ? 'Blocked — Complete NOI or Hold Status'
+                  : property.appealStage === 'Attorney Review'
+                    ? 'Queued for Attorney Review'
+                    : handingOff
+                      ? 'Updating Pipeline...'
+                      : 'Send Packet to Attorney Review'}
               </span>
             </button>
           </div>

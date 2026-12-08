@@ -1,7 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { Database, Plus } from 'lucide-react';
-import type { ActiveView, AppealStage, AvmBrief, CompPeer, PropertyAsset } from './types';
+import type {
+  ActiveView,
+  AppealStage,
+  AvmBrief,
+  CompPeer,
+  PropertyAsset,
+  PropertyProvenance,
+} from './types';
 import { BENCHMARK_PORTFOLIO } from './data/benchmarkData';
 import {
   auth,
@@ -117,7 +124,7 @@ function CadastralWorkspace() {
     setProperties(seeded);
     setCanSeedBenchmark(false);
     setSelectedPropertyId(seeded[0]?.id ?? null);
-    showToast('Loaded 8-asset NYC, Cook County & Texas benchmark portfolio to cloud.');
+    showToast(`Loaded ${seeded.length}-asset NYC, Cook County & Texas benchmark portfolio to cloud.`);
   };
 
   const handleAddProperties = async (incoming: PropertyAsset[]) => {
@@ -155,6 +162,7 @@ function CadastralWorkspace() {
     propertyId: string,
     updates: {
       noi: number;
+      grossSqFt?: number;
       marketCapRate: number;
       vacancyRate: number;
       expenseRatio: number;
@@ -163,6 +171,8 @@ function CadastralWorkspace() {
       weightEquity: number;
       primaryArgument: string;
       compsSummary?: CompPeer[];
+      verifiedSales?: CompPeer[];
+      dataProvenance?: PropertyProvenance;
     }
   ) => {
     if (user) {

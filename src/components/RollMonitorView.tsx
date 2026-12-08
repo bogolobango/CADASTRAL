@@ -67,15 +67,27 @@ export function RollMonitorView({ properties, onOpenAvm }: RollMonitorViewProps)
       .filter((p) => (marketFilter === 'All' ? true : p.jurisdiction === marketFilter))
       .map((p) => {
         const avm = avmMap.get(p.id)!;
-        const spreadVsPeerYoy = Number((avm.yoyAssessmentJumpPct - avm.peerMedianYoyPct).toFixed(1));
         const daysLeft = daysUntilDeadline(p.filingDeadline);
-        let severity: 'Critical' | 'Watch' | 'Nominal' = 'Nominal';
-        if (p.appealStage !== 'Decided' && (avm.overAssessmentPct >= 10 || spreadVsPeerYoy >= 6)) {
+        let severity: 'Critical' | 'Watch' | 'Screening' | 'Nominal' = 'Nominal';
+        if (avm.valuationMode === 'screening_only') {
+          severity =
+            avm.yoyAssessmentJumpPct !== null && avm.yoyAssessmentJumpPct >= 8
+              ? 'Critical'
+              : 'Screening';
+        } else if (
+          p.appealStage !== 'Decided' &&
+          ((avm.overAssessmentPct !== null && avm.overAssessmentPct >= 10) ||
+            (avm.yoyAssessmentJumpPct !== null && avm.yoyAssessmentJumpPct >= 8))
+        ) {
           severity = 'Critical';
-        } else if (p.appealStage !== 'Decided' && avm.overAssessmentPct >= 5) {
+        } else if (
+          p.appealStage !== 'Decided' &&
+          avm.overAssessmentPct !== null &&
+          avm.overAssessmentPct >= 5
+        ) {
           severity = 'Watch';
         }
-        return { property: p, avm, spreadVsPeerYoy, daysLeft, severity };
+        return { property: p, avm, daysLeft, severity };
       })
       .sort((a, b) => b.avm.grossAnnualTaxSavings - a.avm.grossAnnualTaxSavings);
   }, [properties, avmMap, marketFilter]);
@@ -108,8 +120,8 @@ export function RollMonitorView({ properties, onOpenAvm }: RollMonitorViewProps)
             Automated Roll-Drop Monitor & 5-Year Tax Accrual Engine
           </h2>
           <p className="text-xs text-[#64748B] mt-0.5">
-            Tracks tentative roll variance alerts against peer medians and models multi-year GAAP
-            tax accruals across NYC phase-ins, Cook triennials, and Texas annual notices.
+            Tracks observed YoY roll jumps (&ge;8%) and verified over-assessment (&ge;10%), plus
+            estimated 5-year GAAP tax accruals (excludes screening-only parcels without NOI).
           </p>
         </div>
 
@@ -279,7 +291,7 @@ export function RollMonitorView({ properties, onOpenAvm }: RollMonitorViewProps)
       <section className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
         <div className="px-5 py-3.5 border-b border-[#E2E8F0]">
           <h3 className="text-sm font-semibold text-[#0F172A]">
-            Multi-Year Budget & Quarterly GAAP Tax Accrual Schedule
+            Multi-Year Budget &amp; Quarterly GAAP Tax Accrual Schedule (Estimated Forecast)
           </h3>
         </div>
         <div className="overflow-x-auto">
@@ -330,14 +342,14 @@ export function RollMonitorView({ properties, onOpenAvm }: RollMonitorViewProps)
               Portfolio Roll-Drop Variance Alerts
             </h3>
             <p className="text-xs text-[#64748B] mt-0.5">
-              Flags assets whose YoY assessment jump outpaced local peer roll medians
+              Flags assets with observed YoY roll jumps &ge;8% or verified AVM over-assessment &ge;10%
             </p>
           </div>
           <BellRing className="w-4 h-4 text-[#64748B]" />
         </div>
 
         <div className="divide-y divide-[#E2E8F0]">
-          {alerts.map(({ property, avm, spreadVsPeerYoy, daysLeft, severity }) => (
+          {alerts.map(({ property, avm, daysLeft, severity }) => (
             <div
               key={property.id}
               className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#F8FAFC]"
@@ -356,21 +368,44 @@ export function RollMonitorView({ properties, onOpenAvm }: RollMonitorViewProps)
                     </span>
                   </p>
                   <p className="text-xs text-[#475569] mt-0.5">
-                    Roll moved{' '}
-                    <span className="font-mono font-medium text-[#0F172A]">
-                      +{avm.yoyAssessmentJumpPct}%
-                    </span>{' '}
-                    vs. peer median{' '}
-                    <span className="font-mono">+{avm.peerMedianYoyPct}%</span> (
-                    <span
-                      className={`font-mono font-semibold ${
-                        spreadVsPeerYoy > 4 ? 'text-[#DC2626]' : 'text-[#475569]'
-                      }`}
-                    >
-                      {spreadVsPeerYoy >= 0 ? '+' : ''}
-                      {spreadVsPeerYoy}% spread
-                    </span>
-                    ) · Cutoff in{' '}
+                    {avm.yoyAssessmentJumpPct !== null ? (
+                      <>
+                        Observed roll YoY:{' '}
+                        <span
+                          className={`font-mono font-medium ${
+                            avm.yoyAssessmentJumpPct >= 8 ? 'text-[#DC2626]' : 'text-[#0F172A]'
+                          }`}
+                        >
+                          {avm.yoyAssessmentJumpPct >= 0 ? '+' : ''}
+                          {avm.yoyAssessmentJumpPct}%
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-[#64748B]">Prior year roll missing</span>
+                    )}{' '}
+                    ·{' '}
+                    {avm.overAssessmentPct !== null ? (
+                      <span>
+                        AVM spread:{' '}
+                        <span
+                          className={`font-mono font-semibold ${
+                            avm.overAssessmentPct >= 10
+                              ? 'text-[#DC2626]'
+                              : avm.overAssessmentPct <= 0
+                                ? 'text-[#16A34A]'
+                                : 'text-[#475569]'
+                          }`}
+                        >
+                          {avm.overAssessmentPct >= 0 ? '+' : ''}
+                          {avm.overAssessmentPct.toFixed(1)}%
+                        </span>
+                      </span>
+                    ) : (
+                      <span className="text-[#D97706] font-medium">
+                        Screening Only (enter T12 NOI)
+                      </span>
+                    )}{' '}
+                    · Cutoff in{' '}
                     <span className="font-mono tabular-nums">
                       {daysLeft > 0 ? `${daysLeft}d` : 'Closed'}
                     </span>
@@ -380,8 +415,18 @@ export function RollMonitorView({ properties, onOpenAvm }: RollMonitorViewProps)
 
               <div className="flex items-center gap-4 shrink-0">
                 <div className="text-right font-mono tabular-nums">
-                  <p className="text-xs font-semibold text-[#16A34A]">
-                    {formatCurrency(avm.grossAnnualTaxSavings)}/yr
+                  <p
+                    className={`text-xs font-semibold ${
+                      avm.valuationMode === 'screening_only'
+                        ? 'text-[#D97706]'
+                        : avm.grossAnnualTaxSavings > 0
+                          ? 'text-[#16A34A]'
+                          : 'text-[#64748B]'
+                    }`}
+                  >
+                    {avm.valuationMode === 'screening_only'
+                      ? 'Needs NOI'
+                      : `${formatCurrency(avm.grossAnnualTaxSavings)}/yr`}
                   </p>
                   <p className="text-[11px] text-[#64748B]">{severity} priority</p>
                 </div>

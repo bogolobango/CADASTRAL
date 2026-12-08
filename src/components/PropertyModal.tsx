@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Upload, X } from 'lucide-react';
-import type { AssetClass, CompPeer, Jurisdiction, PropertyAsset } from '../types';
+import type { AssetClass, Jurisdiction, PropertyAsset } from '../types';
 
 interface PropertyModalProps {
   isOpen: boolean;
@@ -22,59 +22,14 @@ const DEFAULT_COUNSEL: Record<Jurisdiction, string> = {
 };
 
 const DEFAULT_ARGUMENT: Record<Jurisdiction, string> = {
-  NYC: 'Income Cap (RPIE Actuals)',
-  'Cook County': 'Income Cap + Vacancy Affidavit',
-  Texas: '§42.26(a)(3) Unequal Appraisal',
+  NYC: 'Income Capitalization (TC201 / RPIE Actuals)',
+  'Cook County': 'Overvaluation (Income Capitalization + Vacancy Affidavit)',
+  Texas: '§42.26(a)(3) Unequal Appraisal (Equity Median)',
 };
 
-function generateLocalComps(
-  assessedValue: number,
-  grossSqFt: number,
-  capRate: number,
-  yearBuilt: number,
-  submarket: string
-): CompPeer[] {
-  const basePsf = Math.max(40, Math.round(assessedValue / Math.max(grossSqFt, 1)));
-  return [
-    {
-      id: `comp-${Date.now()}-1`,
-      address: `${submarket.split('·')[0].trim()} Peer Asset A`,
-      distanceMiles: 0.4,
-      grossSqFt: Math.round(grossSqFt * 0.94),
-      salePricePerSqFt: Math.round(basePsf * 0.87),
-      assessedPerSqFt: Math.round(basePsf * 0.88),
-      capRate: Number((capRate + 0.15).toFixed(2)),
-      yearBuilt: Math.max(1950, yearBuilt - 2),
-      adjustmentPct: 1.0,
-    },
-    {
-      id: `comp-${Date.now()}-2`,
-      address: `${submarket.split('·')[0].trim()} Peer Asset B`,
-      distanceMiles: 0.7,
-      grossSqFt: Math.round(grossSqFt * 1.08),
-      salePricePerSqFt: Math.round(basePsf * 0.91),
-      assessedPerSqFt: Math.round(basePsf * 0.89),
-      capRate: Number((capRate - 0.1).toFixed(2)),
-      yearBuilt: Math.min(2025, yearBuilt + 2),
-      adjustmentPct: -1.5,
-    },
-    {
-      id: `comp-${Date.now()}-3`,
-      address: `${submarket.split('·')[0].trim()} Peer Asset C`,
-      distanceMiles: 1.1,
-      grossSqFt: Math.round(grossSqFt * 0.98),
-      salePricePerSqFt: Math.round(basePsf * 0.85),
-      assessedPerSqFt: Math.round(basePsf * 0.86),
-      capRate: Number((capRate + 0.25).toFixed(2)),
-      yearBuilt: Math.max(1950, yearBuilt - 4),
-      adjustmentPct: 1.5,
-    },
-  ];
-}
-
 const SAMPLE_CSV = `name,address,parcelId,jurisdiction,submarket,assetClass,grossSqFt,yearBuilt,assessedValue,priorAssessedValue,effectiveTaxRate,noi,marketCapRate,vacancyRate,expenseRatio
-Midtown East Plaza,485 Lexington Ave New York NY,1-01301-0023,NYC,Manhattan · Grand Central,Office,185000,1974,64200000,56400000,4.78,4150000,7.25,18.0,43.5
-O'Hare Freight Terminal,2410 Touhy Ave Elk Grove Village IL,08-27-401-019-0000,Cook County,Elk Grove Township · O'Hare,Industrial,242000,2008,29800000,24900000,4.95,2120000,6.8,11.0,27.0`;
+Midtown East Plaza,485 Lexington Ave New York NY,1-01301-0023,NYC,Manhattan · Grand Central,Office,185000,1974,64200000,56400000,4.78,6150000,7.25,18.0,43.5
+O'Hare Freight Terminal,2410 Touhy Ave Elk Grove Village IL,08-27-401-019-0000,Cook County,Elk Grove Township · O'Hare,Industrial,242000,2008,29800000,24900000,4.95,3120000,6.8,11.0,27.0`;
 
 export function PropertyModal({
   isOpen,
@@ -86,7 +41,7 @@ export function PropertyModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Single property fields
+  // Single property fields (Roll Full Market Value + Pre-Tax NOI)
   const [name, setName] = useState('');
   const [address, setAddress] = useState('');
   const [parcelId, setParcelId] = useState('');
@@ -96,12 +51,12 @@ export function PropertyModal({
   const [grossSqFt, setGrossSqFt] = useState('125000');
   const [yearBuilt, setYearBuilt] = useState('1986');
   const [assessedValue, setAssessedValue] = useState('42000000');
-  const [priorAssessedValue, setPriorAssessedValue] = useState('36500000');
+  const [priorAssessedValue, setPriorAssessedValue] = useState('');
   const [effectiveTaxRate, setEffectiveTaxRate] = useState('4.78');
-  const [noi, setNoi] = useState('2720000');
+  const [noi, setNoi] = useState('');
   const [marketCapRate, setMarketCapRate] = useState('7.25');
-  const [vacancyRate, setVacancyRate] = useState('17.5');
-  const [expenseRatio, setExpenseRatio] = useState('42.0');
+  const [vacancyRate, setVacancyRate] = useState('');
+  const [expenseRatio, setExpenseRatio] = useState('');
 
   // CSV ingestion text
   const [csvText, setCsvText] = useState(SAMPLE_CSV);
@@ -131,18 +86,18 @@ export function PropertyModal({
       return;
     }
 
-    const sf = Number(grossSqFt);
+    const sf = grossSqFt.trim() ? Number(grossSqFt) : 0;
     const av = Number(assessedValue);
-    const pav = Number(priorAssessedValue);
+    const pav = priorAssessedValue.trim() ? Number(priorAssessedValue) : 0;
     const rate = Number(effectiveTaxRate);
-    const nVal = Number(noi);
+    const nVal = noi.trim() ? Number(noi) : 0;
     const cap = Number(marketCapRate);
-    const vac = Number(vacancyRate);
-    const exp = Number(expenseRatio);
-    const yr = Number(yearBuilt);
+    const vac = vacancyRate.trim() ? Number(vacancyRate) : 0;
+    const exp = expenseRatio.trim() ? Number(expenseRatio) : 0;
+    const yr = yearBuilt.trim() ? Number(yearBuilt) : 0;
 
-    if (!Number.isFinite(sf) || sf <= 0 || !Number.isFinite(av) || av <= 0) {
-      setError('Gross square footage and assessed value must be positive numbers.');
+    if (!Number.isFinite(av) || av <= 0) {
+      setError('Roll Full Market Value must be a positive number.');
       return;
     }
 
@@ -155,18 +110,18 @@ export function PropertyModal({
       jurisdiction,
       submarket: submarket.trim() || jurisdiction,
       assetClass,
-      grossSqFt: sf,
-      yearBuilt: Number.isFinite(yr) ? Math.round(yr) : 1995,
+      grossSqFt: Number.isFinite(sf) && sf > 0 ? sf : 0,
+      yearBuilt: Number.isFinite(yr) && yr >= 1800 ? Math.round(yr) : 0,
       assessedValue: av,
-      priorAssessedValue: Number.isFinite(pav) ? pav : Math.round(av * 0.9),
-      effectiveTaxRate: Number.isFinite(rate) ? rate : 3.2,
-      noi: Number.isFinite(nVal) ? nVal : Math.round(av * 0.065),
-      marketCapRate: Number.isFinite(cap) ? cap : 7.0,
-      vacancyRate: Number.isFinite(vac) ? vac : 10,
-      expenseRatio: Number.isFinite(exp) ? exp : 38,
-      weightIncome: jurisdiction === 'Texas' ? 45 : 60,
-      weightComps: 20,
-      weightEquity: jurisdiction === 'Texas' ? 35 : 20,
+      priorAssessedValue: Number.isFinite(pav) && pav > 0 ? pav : 0,
+      effectiveTaxRate: Number.isFinite(rate) && rate > 0 ? rate : 3.2,
+      noi: Number.isFinite(nVal) && nVal > 0 ? nVal : 0,
+      marketCapRate: Number.isFinite(cap) && cap > 0 ? cap : 7.0,
+      vacancyRate: Number.isFinite(vac) && vac > 0 ? vac : 0,
+      expenseRatio: Number.isFinite(exp) && exp > 0 ? exp : 0,
+      weightIncome: 70,
+      weightComps: 15,
+      weightEquity: 15,
       contingencyFeePct: jurisdiction === 'Texas' ? 25 : 30,
       evidenceFee: 750,
       appealStage: 'Scan',
@@ -174,7 +129,18 @@ export function PropertyModal({
       filingDeadline: DEFAULT_DEADLINE[jurisdiction],
       primaryArgument: DEFAULT_ARGUMENT[jurisdiction],
       realizedReduction: 0,
-      compsSummary: generateLocalComps(av, sf, cap || 7.0, yr || 1995, submarket),
+      compsSummary: [],
+      verifiedSales: [],
+      dataProvenance: {
+        rollValue: 'user_entered',
+        priorRollValue: pav > 0 ? 'user_entered' : 'missing',
+        grossSqFt: sf > 0 ? 'user_entered' : 'missing',
+        yearBuilt: yr >= 1800 ? 'user_entered' : 'missing',
+        noi: nVal > 0 ? 'user_entered' : 'missing',
+        vacancyRate: vac > 0 ? 'user_entered' : 'missing',
+        expenseRatio: exp > 0 ? 'user_entered' : 'missing',
+        marketCapRate: 'estimated',
+      },
     };
 
     try {
@@ -204,7 +170,7 @@ export function PropertyModal({
     const parsed: PropertyAsset[] = [];
     for (let i = 1; i < Math.min(lines.length, 16); i++) {
       const cols = lines[i].split(',').map((c) => c.trim());
-      if (cols.length < 13) continue;
+      if (cols.length < 9) continue;
       const [
         pName,
         pAddr,
@@ -230,10 +196,15 @@ export function PropertyModal({
           ? pClassRaw
           : 'Office';
 
-      const sf = Math.max(1000, Number(pSf) || 100000);
-      const av = Math.max(500000, Number(pAv) || 25000000);
-      const cap = Math.max(3, Number(pCap) || 7.0);
-      const yr = Number(pYr) || 1995;
+      const sf = Number(pSf) > 0 ? Number(pSf) : 0;
+      const av = Number(pAv);
+      if (!Number.isFinite(av) || av <= 0) continue;
+      const pav = Number(pPriorAv) > 0 ? Number(pPriorAv) : 0;
+      const nVal = Number(pNoi) > 0 ? Number(pNoi) : 0;
+      const cap = Number(pCap) >= 1 ? Number(pCap) : 7.0;
+      const yr = Number(pYr) >= 1800 ? Math.round(Number(pYr)) : 0;
+      const vac = Number(pVac) > 0 ? Number(pVac) : 0;
+      const exp = Number(pExp) > 0 ? Number(pExp) : 0;
 
       parsed.push({
         id: `prop-csv-${Date.now()}-${i}`,
@@ -247,15 +218,15 @@ export function PropertyModal({
         grossSqFt: sf,
         yearBuilt: yr,
         assessedValue: av,
-        priorAssessedValue: Number(pPriorAv) || Math.round(av * 0.9),
-        effectiveTaxRate: Number(pRate) || 3.5,
-        noi: Number(pNoi) || Math.round(av * 0.064),
+        priorAssessedValue: pav,
+        effectiveTaxRate: Number(pRate) > 0 ? Number(pRate) : 3.5,
+        noi: nVal,
         marketCapRate: cap,
-        vacancyRate: Number(pVac) || 12,
-        expenseRatio: Number(pExp) || 38,
-        weightIncome: pJur === 'Texas' ? 45 : 60,
-        weightComps: 20,
-        weightEquity: pJur === 'Texas' ? 35 : 20,
+        vacancyRate: vac,
+        expenseRatio: exp,
+        weightIncome: 70,
+        weightComps: 15,
+        weightEquity: 15,
         contingencyFeePct: pJur === 'Texas' ? 25 : 30,
         evidenceFee: 750,
         appealStage: 'Scan',
@@ -263,7 +234,18 @@ export function PropertyModal({
         filingDeadline: DEFAULT_DEADLINE[pJur],
         primaryArgument: DEFAULT_ARGUMENT[pJur],
         realizedReduction: 0,
-        compsSummary: generateLocalComps(av, sf, cap, yr, pSub || pJur),
+        compsSummary: [],
+        verifiedSales: [],
+        dataProvenance: {
+          rollValue: 'user_entered',
+          priorRollValue: pav > 0 ? 'user_entered' : 'missing',
+          grossSqFt: sf > 0 ? 'user_entered' : 'missing',
+          yearBuilt: yr >= 1800 ? 'user_entered' : 'missing',
+          noi: nVal > 0 ? 'user_entered' : 'missing',
+          vacancyRate: vac > 0 ? 'user_entered' : 'missing',
+          expenseRatio: exp > 0 ? 'user_entered' : 'missing',
+          marketCapRate: 'estimated',
+        },
       });
     }
 
@@ -297,7 +279,7 @@ export function PropertyModal({
               Ingest Commercial Property & Run Over-Assessment Scan
             </h2>
             <p className="text-xs text-[#64748B] mt-0.5">
-              Automatically scores YoY roll variance and tri-approach AVM savings on intake.
+              Enter Roll Full Market Value (100% FMV). Leave NOI blank to ingest as Screening Only.
             </p>
           </div>
           <button
@@ -452,11 +434,11 @@ export function PropertyModal({
 
             <div className="pt-3 border-t border-[#E2E8F0]">
               <p className="text-xs font-semibold text-[#0F172A] mb-3">
-                Tax Roll & Operating Financials
+                Tax Roll (100% Full Market Value) & Operating Financials
               </p>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs text-[#475569] mb-1">Current Assessed ($)</label>
+                  <label className="block text-xs text-[#475569] mb-1">Roll Full Market Value ($)</label>
                   <input
                     type="number"
                     value={assessedValue}
@@ -465,16 +447,17 @@ export function PropertyModal({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-[#475569] mb-1">Prior Year Roll ($)</label>
+                  <label className="block text-xs text-[#475569] mb-1">Prior Roll FMV (Optional)</label>
                   <input
                     type="number"
                     value={priorAssessedValue}
                     onChange={(e) => setPriorAssessedValue(e.target.value)}
+                    placeholder="Missing if blank"
                     className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-[#E2E8F0] rounded-md focus:outline-none focus:border-[#2563EB]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-[#475569] mb-1">Eff. Tax Rate (%)</label>
+                  <label className="block text-xs text-[#475569] mb-1">Eff. Tax Rate on FMV (%)</label>
                   <input
                     type="number"
                     step="0.01"
@@ -484,11 +467,12 @@ export function PropertyModal({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-[#475569] mb-1">Annual NOI ($)</label>
+                  <label className="block text-xs text-[#475569] mb-1">Pre-Tax Annual NOI (Optional)</label>
                   <input
                     type="number"
                     value={noi}
                     onChange={(e) => setNoi(e.target.value)}
+                    placeholder="Blank = Screening Only"
                     className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-[#E2E8F0] rounded-md focus:outline-none focus:border-[#2563EB]"
                   />
                 </div>
@@ -503,13 +487,14 @@ export function PropertyModal({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-[#475569] mb-1">Vacancy / Exp (%)</label>
+                  <label className="block text-xs text-[#475569] mb-1">Vacancy / Exp % (Optional)</label>
                   <div className="flex gap-1.5">
                     <input
                       type="number"
                       step="0.5"
                       value={vacancyRate}
                       onChange={(e) => setVacancyRate(e.target.value)}
+                      placeholder="Vac"
                       aria-label="Vacancy rate percent"
                       className="w-1/2 px-2 py-2 text-sm font-mono tabular-nums border border-[#E2E8F0] rounded-md focus:outline-none focus:border-[#2563EB]"
                     />
@@ -518,6 +503,7 @@ export function PropertyModal({
                       step="0.5"
                       value={expenseRatio}
                       onChange={(e) => setExpenseRatio(e.target.value)}
+                      placeholder="Exp"
                       aria-label="Expense ratio percent"
                       className="w-1/2 px-2 py-2 text-sm font-mono tabular-nums border border-[#E2E8F0] rounded-md focus:outline-none focus:border-[#2563EB]"
                     />

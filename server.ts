@@ -46,27 +46,44 @@ async function generateWithRetry<T>(fn: () => Promise<T>, maxAttempts = 2): Prom
 }
 
 const app = express();
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '10mb' }));
 
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({ status: 'ok', service: 'cadastral-avm-server' });
 });
+
+// --- Provenance-Strict AI Brief & Portfolio Memo Endpoints ---
 
 app.post('/api/avm/generate-brief', async (req: Request, res: Response) => {
   try {
     const body = req.body as Record<string, unknown>;
     const property = body?.property as Record<string, unknown> | undefined;
     const valuation = body?.valuation as Record<string, unknown> | undefined;
-    const jurisdictionStats = body?.jurisdictionStats as Record<string, unknown> | undefined;
+    const provenance = body?.provenance as Record<string, unknown> | undefined;
+    const empiricalBenchmarks = body?.empiricalBenchmarks as Record<string, unknown> | null | undefined;
 
     if (!property || !valuation || typeof property.name !== 'string') {
-      res.status(400).json({ error: 'Invalid request payload: property and valuation data are required.' });
+      res
+        .status(400)
+        .json({ error: 'Invalid request payload: property and valuation data are required.' });
       return;
     }
 
     const ai = getGeminiClient();
+    const valuationMode = String(valuation.valuationMode ?? 'screening_only');
+    const recommendation = String(valuation.recommendation ?? 'Hold');
 
-    const prompt = `Draft an institutional commercial property tax appeal memorandum and Automated Valuation Model (AVM) executive brief for a CRE CFO and local tax certiorari counsel.
+    const prompt = `Draft an institutional commercial property tax valuation memorandum for a CRE CFO and local tax certiorari counsel.
+
+STRICT INTEGRITY & PROVENANCE RULES (NON-NEGOTIABLE):
+1. Label every material figure with its exact source provenance: [Observed], [User-Entered], [Estimated], or [Missing].
+2. NEVER invent or cite unverified win rates, tracked case counts, sales prices, or operating income figures.
+3. If empiricalBenchmarks is null or has 0 cases, explicitly state that no public board win-rate feed is connected for this jurisdiction. ONLY cite numbers that appear verbatim in empiricalBenchmarks below.
+4. If valuationMode is "screening_only", explicitly state at the top of executiveSummary that this is a PRELIMINARY SCREENING NOTICE — NOT a filing-ready valuation — because audited Pre-Tax NOI and verified deed sales are missing.
+5. If recommendation is "Hold", explicitly advise the CFO NOT to file an appeal, citing the risk of an upward board reassessment on a fairly assessed or under-assessed parcel.
+6. Distinguish clearly between Roll Full Market Value (100% FMV) and Statutory Assessed Value (${Math.round(
+      Number(valuation.statutoryAssessmentRatio ?? 1) * 100
+    )}% statutory assessment ratio).
 
 PROPERTY PROFILE:
 - Name: ${String(property.name)}
@@ -74,29 +91,69 @@ PROPERTY PROFILE:
 - Parcel / Account ID: ${String(property.parcelId)}
 - Jurisdiction: ${String(property.jurisdiction)} (${String(property.submarket)})
 - Asset Class: ${String(property.assetClass)}
-- Gross SF: ${Number(property.grossSqFt).toLocaleString()} SF | Year Built: ${Number(property.yearBuilt)}
+- Gross SF: ${Number(property.grossSqFt) > 0 ? `${Number(property.grossSqFt).toLocaleString()} SF` : 'Missing / Not on Roll'}
+- Year Built: ${Number(property.yearBuilt) >= 1800 ? Number(property.yearBuilt) : 'Missing / Not on Roll'}
 - Filing Deadline: ${String(property.filingDeadline)}
-- Current Assessed Value: $${Number(property.assessedValue).toLocaleString()} (Prior Year: $${Number(property.priorAssessedValue).toLocaleString()})
-- Effective Tax Rate: ${Number(property.effectiveTaxRate).toFixed(2)}%
-- Reported NOI: $${Number(property.noi).toLocaleString()} | Cap Rate: ${Number(property.marketCapRate).toFixed(2)}% | Vacancy: ${Number(property.vacancyRate).toFixed(1)}% | Expense Ratio: ${Number(property.expenseRatio).toFixed(1)}%
+- Roll Full Market Value (100%): $${Number(property.assessedValue).toLocaleString()}
+- Statutory Assessed Value (${Math.round(Number(valuation.statutoryAssessmentRatio ?? 1) * 100)}%): $${Number(
+      valuation.statutoryAssessedValue ?? 0
+    ).toLocaleString()}
+- Prior Year Roll FMV: ${
+      Number(property.priorAssessedValue) > 0
+        ? `$${Number(property.priorAssessedValue).toLocaleString()}`
+        : 'Missing / Not on Roll'
+    }
+- Effective Tax Rate on FMV: ${Number(property.effectiveTaxRate).toFixed(2)}%
+- Pre-Tax NOI: ${Number(property.noi) > 0 ? `$${Number(property.noi).toLocaleString()}` : 'Missing (Not Entered)'}
+- Market Cap Rate Assumption: ${Number(property.marketCapRate).toFixed(2)}% (Tax-Loaded Cap Rate: ${Number(
+      valuation.taxLoadedCapRate ?? 0
+    ).toFixed(2)}%)
+- Reported Vacancy: ${Number(property.vacancyRate) > 0 ? `${Number(property.vacancyRate).toFixed(1)}%` : 'Not Entered'}
+- Reported Expense Ratio: ${Number(property.expenseRatio) > 0 ? `${Number(property.expenseRatio).toFixed(1)}%` : 'Not Entered'}
 
-DETERMINISTIC TRI-APPROACH AVM OUTPUT:
-- Income Capitalization Value (Tax-Loaded): $${Number(valuation.incomeApproachValue).toLocaleString()}
-- Sales Comparison Value: $${Number(valuation.salesCompValue).toLocaleString()}
-- Assessment Equity / Uniformity Value: $${Number(valuation.equityApproachValue).toLocaleString()}
-- Blended AVM Fair Market Value: $${Number(valuation.blendedAvmValue).toLocaleString()}
-- Indicated Value Reduction: $${Number(valuation.indicatedReduction).toLocaleString()} (${Number(valuation.overAssessmentPct).toFixed(1)}% over-assessed)
-- Gross Annual Tax Savings: $${Number(valuation.grossAnnualTaxSavings).toLocaleString()}
-- Net Year-1 CFO Recovery (after contingency fee): $${Number(valuation.netCfoSavings).toLocaleString()}
-- Appeal Recommendation: ${String(valuation.recommendation)}
+FIELD-LEVEL DATA PROVENANCE:
+${JSON.stringify(provenance ?? {}, null, 2)}
 
-JURISDICTION OUTCOME BENCHMARKS:
-${JSON.stringify(jurisdictionStats ?? {}, null, 2)}
+DETERMINISTIC VALUATION OUTPUT:
+- Valuation Mode: ${valuationMode}
+- Recommendation: ${recommendation}
+- Screening / Underwriting Note: ${String(valuation.screeningNote ?? '')}
+- Income Capitalization Value (Pre-Tax NOI / Tax-Loaded Cap): ${
+      valuation.incomeApproachValue !== null && valuation.incomeApproachValue !== undefined
+        ? `$${Number(valuation.incomeApproachValue).toLocaleString()}`
+        : 'Not Computed (NOI Missing)'
+    }
+- Verified Deed Sales Comparison Value: ${
+      valuation.salesCompValue !== null && valuation.salesCompValue !== undefined
+        ? `$${Number(valuation.salesCompValue).toLocaleString()} (${Number(valuation.verifiedSalesCount ?? 0)} verified sales)`
+        : 'Not Computed (0 Verified Sales Loaded)'
+    }
+- Observed Peer Roll Equity Value: ${
+      valuation.equityApproachValue !== null && valuation.equityApproachValue !== undefined
+        ? `$${Number(valuation.equityApproachValue).toLocaleString()} (Peer median $${Number(
+            valuation.peerMedianAssessedPerSqFt ?? 0
+          )}/SF across ${Number(valuation.observedPeerCount ?? 0)} roll peers)`
+        : 'Not Computed (No Roll Peers with Observed SF Loaded)'
+    }
+- Blended AVM Fair Market Value: ${
+      valuation.blendedAvmValue !== null && valuation.blendedAvmValue !== undefined
+        ? `$${Number(valuation.blendedAvmValue).toLocaleString()}`
+        : 'None (Screening Only)'
+    }
+- Indicated Value Reduction: $${Number(valuation.indicatedReduction ?? 0).toLocaleString()}
+- Gross Annual Tax Savings: $${Number(valuation.grossAnnualTaxSavings ?? 0).toLocaleString()}
+- Net Year-1 CFO Recovery: $${Number(valuation.netCfoSavings ?? 0).toLocaleString()}
 
-COMPARABLE PEERS:
-${JSON.stringify(property.compsSummary ?? [], null, 2)}
+EMPIRICAL OUTCOME DATA (REAL OBSERVED RECORDS ONLY — NULL IF UNAVAILABLE):
+${JSON.stringify(empiricalBenchmarks ?? null, null, 2)}
 
-Write concise, institutional-grade analysis grounded strictly in these exact figures. Cite authentic local procedures for ${String(property.jurisdiction)} (for NYC: NYC Tax Commission TC101/TC201, RPIE income capitalization, DOF Class 2/4 assessment ratios; for Cook County: Board of Review income/vacancy affidavits, 25% commercial assessment level, uniformity relief; for Texas: Texas Property Tax Code §42.26(a)(3) unequal appraisal equity relief, ARB informal/formal protest, market value under §23.01).`;
+OBSERVED PEER ROLL ASSESSMENTS (UNIFORMITY ONLY — NOT SALES):
+${JSON.stringify((property.compsSummary as unknown[]) ?? [], null, 2)}
+
+VERIFIED DEED SALES:
+${JSON.stringify((property.verifiedSales as unknown[]) ?? [], null, 2)}
+
+Cite authentic statutory procedures for ${String(property.jurisdiction)} only.`;
 
     const response = await generateWithRetry(() =>
       ai.models.generateContent({
@@ -104,7 +161,7 @@ Write concise, institutional-grade analysis grounded strictly in these exact fig
         contents: prompt,
         config: {
           systemInstruction:
-            'You are a managing director of commercial real estate valuation and property tax certiorari strategy advising institutional CRE CFOs. Write crisp, authoritative, quantitative prose with zero fluff, zero marketing clichés, and exact adherence to provided numbers.',
+            'You are a managing director of commercial real estate valuation and property tax certiorari strategy advising institutional CRE CFOs and tax attorneys. Never fabricate statistics, never hide missing data, label every figure with its provenance ([Observed], [User-Entered], [Estimated], or [Missing]), and honestly recommend Hold or Screening Only whenever warranted.',
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -112,32 +169,34 @@ Write concise, institutional-grade analysis grounded strictly in these exact fig
               executiveSummary: {
                 type: Type.STRING,
                 description:
-                  '2-3 tight institutional paragraphs summarizing the over-assessment gap, exact annual tax recovery, net CFO cash flow impact, and filing urgency.',
+                  '2-3 tight institutional paragraphs stating exact recommendation (Strong File, Selective Review, Hold, or Screening Only), citing Roll FMV vs Statutory Assessed Value, and tagging figures with [Observed]/[User-Entered]/[Estimated]/[Missing].',
               },
               valuationReconciliation: {
                 type: Type.STRING,
                 description:
-                  '2-3 paragraphs reconciling the Income Capitalization, Sales Comparison, and Equity/Uniformity indications and explaining why the weighted AVM value is defensible before the board.',
+                  '2-3 paragraphs reconciling only the approaches that actually have real data (Income Cap, Verified Sales, Observed Roll Peers) and explicitly noting which approaches were omitted due to missing data.',
               },
               recommendedArgument: {
                 type: Type.STRING,
                 description:
-                  'Concise 1-paragraph statement of the single strongest winning argument for this jurisdiction and asset class.',
+                  'Concise 1-paragraph statement of the single strongest board strategy — or why NOT to file (Hold) or what T12/sales evidence is required first (Screening Only).',
               },
               statutoryCitations: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
-                description: '3 to 5 specific local tax board rules, forms, or statutory citations.',
+                description: '3 to 5 authentic local tax board rules, forms, or statutory citations.',
               },
               hearingTalkingPoints: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
-                description: '4 to 5 sharp, numerical talking points for the tax attorney or hearing officer.',
+                description:
+                  '4 to 5 sharp, numerical points strictly grounded in provided figures (or evidentiary prerequisites if Screening Only / Hold defense points).',
               },
               riskFlags: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
-                description: '3 to 4 realistic assessor counterarguments or evidentiary documentation risks.',
+                description:
+                  '3 to 4 realistic assessor counterarguments, data gaps, or counter-reassessment risks.',
               },
             },
             required: [
@@ -159,8 +218,7 @@ Write concise, institutional-grade analysis grounded strictly in these exact fig
       return;
     }
 
-    const parsed = JSON.parse(rawText);
-    res.json({ brief: parsed });
+    res.json({ brief: JSON.parse(rawText) });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to generate AVM brief.';
     console.error('Error in /api/avm/generate-brief:', message);
@@ -181,15 +239,18 @@ app.post('/api/avm/portfolio-memo', async (req: Request, res: Response) => {
 
     const ai = getGeminiClient();
 
-    const prompt = `Prepare an executive CFO Board Memorandum summarizing property tax appeal recovery opportunities across this commercial real estate portfolio.
+    const prompt = `Prepare an executive CFO Board Memorandum summarizing commercial property tax appeal triage across this portfolio.
+
+STRICT INTEGRITY RULES:
+- Clearly separate valued properties (with user-entered / T12 NOI) from screening-only assets (missing NOI) and Hold assets (fairly assessed — do not appeal).
+- NEVER invent win rates, tracked cases, or savings for screening-only or Hold assets.
+- Tag financial estimates clearly as [User-Entered / Modeled] vs [Observed Roll].
 
 PORTFOLIO METRICS:
 ${JSON.stringify(summary, null, 2)}
 
-TOP PRIORITY PROPERTIES:
-${JSON.stringify(topProperties.slice(0, 6), null, 2)}
-
-Deliver a concise board-ready executive brief focused on NOI expansion, capital value creation (savings capitalized at portfolio cap rate), filing calendar triage across NYC, Cook County, and Texas, and immediate next steps.`;
+PORTFOLIO ASSETS:
+${JSON.stringify(topProperties.slice(0, 8), null, 2)}`;
 
     const response = await generateWithRetry(() =>
       ai.models.generateContent({
@@ -197,27 +258,27 @@ Deliver a concise board-ready executive brief focused on NOI expansion, capital 
         contents: prompt,
         config: {
           systemInstruction:
-            'You are a senior CRE tax valuation advisor preparing an investment committee briefing for a CFO. Keep every point concrete, quantitative, and directly actionable.',
+            'You are a senior CRE tax valuation advisor preparing an investment committee briefing for a CFO. Be disciplined, conservative, and explicit about data provenance and Hold recommendations.',
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
             properties: {
               headline: {
                 type: Type.STRING,
-                description: 'Single crisp executive headline summarizing recoverable value.',
+                description: 'Single crisp executive headline summarizing verified appeal opportunities and triage status.',
               },
               cfoSummary: {
                 type: Type.STRING,
-                description: '2 crisp paragraphs covering gross/net annual savings and implied equity value lift.',
+                description: '2 crisp paragraphs covering verified gross/net savings, Hold assets excluded from filing, and screening-only assets awaiting T12s.',
               },
               priorityActions: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
-                description: '3 to 5 prioritized filing and documentation actions ordered by deadline and dollar impact.',
+                description: '3 to 5 prioritized filing and T12 documentation actions ordered by deadline and dollar impact.',
               },
               jurisdictionExposure: {
                 type: Type.STRING,
-                description: '1 concise paragraph highlighting jurisdiction-specific assessment risk and board strategy.',
+                description: '1 concise paragraph highlighting jurisdiction-specific filing rules and data coverage.',
               },
             },
             required: ['headline', 'cfoSummary', 'priorityActions', 'jurisdictionExposure'],
@@ -240,7 +301,220 @@ Deliver a concise board-ready executive brief focused on NOI expansion, capital 
   }
 });
 
-// --- Live Public Tax Roll & Appeal Board Scrapers ---
+// --- Live Empirical Cook County BOR Benchmark Aggregator (Dataset 7pny-nedm) ---
+
+const COOK_CLASS_LABELS: Record<string, string> = {
+  '591': 'Commercial Office / Multi-Story (>3 Stories)',
+  '593': 'Industrial Building / Warehouse',
+  '517': 'One-Story Commercial / Retail',
+  '597': 'Special Commercial / Institutional Office',
+  '592': 'Two-to-Three Story Commercial / Mixed',
+  '590': 'Commercial Minor Improvement',
+  '522': 'One-Story Non-Fireproof Store / Retail',
+  '580': 'Industrial Minor Improvement',
+  '599': 'Commercial Condominium',
+  '529': 'Hotel / Hospitality Commercial',
+};
+
+let cookBenchmarkCache: { data: Record<string, unknown>; expiresAt: number } | null = null;
+
+app.get('/api/benchmarks/cook-county', async (_req: Request, res: Response) => {
+  try {
+    if (cookBenchmarkCache && Date.now() < cookBenchmarkCache.expiresAt) {
+      res.json(cookBenchmarkCache.data);
+      return;
+    }
+
+    const baseUrl = 'https://datacatalog.cookcountyil.gov/resource/7pny-nedm.json';
+    const headers = { Accept: 'application/json', 'User-Agent': 'Cadastral-Tax-Intelligence/1.0' };
+
+    const [totalsRes, classRes, yearRes] = await Promise.all([
+      fetch(
+        `${baseUrl}?${new URLSearchParams({
+          $select:
+            'result,count(*) as cnt,avg(assessor_totalvalue) as avg_assessor,avg(bor_totalvalue) as avg_bor',
+          $where:
+            "majorclass='Commercial and Industrial' AND tax_year>='2023' AND assessor_totalvalue>0",
+          $group: 'result',
+        }).toString()}`,
+        { headers }
+      ),
+      fetch(
+        `${baseUrl}?${new URLSearchParams({
+          $select:
+            'class,result,count(*) as cnt,avg(assessor_totalvalue) as avg_assessor,avg(bor_totalvalue) as avg_bor',
+          $where:
+            "majorclass='Commercial and Industrial' AND tax_year>='2023' AND assessor_totalvalue>0",
+          $group: 'class,result',
+          $order: 'cnt DESC',
+          $limit: '60',
+        }).toString()}`,
+        { headers }
+      ),
+      fetch(
+        `${baseUrl}?${new URLSearchParams({
+          $select: 'tax_year,result,count(*) as cnt',
+          $where:
+            "majorclass='Commercial and Industrial' AND tax_year>='2021' AND assessor_totalvalue>0",
+          $group: 'tax_year,result',
+          $order: 'tax_year DESC',
+          $limit: '30',
+        }).toString()}`,
+        { headers }
+      ),
+    ]);
+
+    if (!totalsRes.ok || !classRes.ok || !yearRes.ok) {
+      res.status(502).json({
+        error: `Cook County BOR Open Data benchmark query failed (HTTP ${totalsRes.status}/${classRes.status}/${yearRes.status}).`,
+      });
+      return;
+    }
+
+    const totalsRows = (await totalsRes.json()) as Array<Record<string, string>>;
+    const classRows = (await classRes.json()) as Array<Record<string, string>>;
+    const yearRows = (await yearRes.json()) as Array<Record<string, string>>;
+
+    let decreaseCount = 0;
+    let noChangeCount = 0;
+    let increaseCount = 0;
+    let decreaseAvgAssessor = 0;
+    let decreaseAvgBor = 0;
+
+    for (const row of totalsRows) {
+      const cnt = Number(row.cnt) || 0;
+      if (row.result === 'Decrease') {
+        decreaseCount += cnt;
+        decreaseAvgAssessor = Number(row.avg_assessor) || 0;
+        decreaseAvgBor = Number(row.avg_bor) || 0;
+      } else if (row.result === 'No Change') {
+        noChangeCount += cnt;
+      } else if (row.result === 'Increase') {
+        increaseCount += cnt;
+      }
+    }
+
+    const totalCommercialDecisions = decreaseCount + noChangeCount + increaseCount;
+    const observedWinRatePct =
+      totalCommercialDecisions > 0
+        ? Number(((decreaseCount / totalCommercialDecisions) * 100).toFixed(1))
+        : 0;
+    const meanGrantedReductionPct =
+      decreaseAvgAssessor > 0
+        ? Number((((decreaseAvgAssessor - decreaseAvgBor) / decreaseAvgAssessor) * 100).toFixed(1))
+        : 0;
+
+    // Normalize 3-digit & 5-digit Cook class codes (e.g. "591" and "59100" -> "591")
+    const classBuckets = new Map<
+      string,
+      {
+        decreaseCount: number;
+        noChangeCount: number;
+        increaseCount: number;
+        weightedAssessorSum: number;
+        weightedBorSum: number;
+      }
+    >();
+
+    for (const row of classRows) {
+      const rawClass = String(row.class ?? '').trim();
+      if (!rawClass) continue;
+      const normClass = rawClass.length === 5 && rawClass.endsWith('00') ? rawClass.slice(0, 3) : rawClass;
+      if (!COOK_CLASS_LABELS[normClass]) continue;
+
+      const bucket = classBuckets.get(normClass) ?? {
+        decreaseCount: 0,
+        noChangeCount: 0,
+        increaseCount: 0,
+        weightedAssessorSum: 0,
+        weightedBorSum: 0,
+      };
+      const cnt = Number(row.cnt) || 0;
+      if (row.result === 'Decrease') {
+        bucket.decreaseCount += cnt;
+        bucket.weightedAssessorSum += (Number(row.avg_assessor) || 0) * cnt;
+        bucket.weightedBorSum += (Number(row.avg_bor) || 0) * cnt;
+      } else if (row.result === 'No Change') {
+        bucket.noChangeCount += cnt;
+      } else if (row.result === 'Increase') {
+        bucket.increaseCount += cnt;
+      }
+      classBuckets.set(normClass, bucket);
+    }
+
+    const byClass = Array.from(classBuckets.entries())
+      .map(([classCode, b]) => {
+        const totalCases = b.decreaseCount + b.noChangeCount + b.increaseCount;
+        const winRatePct =
+          totalCases > 0 ? Number(((b.decreaseCount / totalCases) * 100).toFixed(1)) : 0;
+        const meanCut =
+          b.weightedAssessorSum > 0
+            ? Number(
+                (((b.weightedAssessorSum - b.weightedBorSum) / b.weightedAssessorSum) * 100).toFixed(
+                  1
+                )
+              )
+            : 0;
+        return {
+          classCode,
+          label: COOK_CLASS_LABELS[classCode],
+          totalCases,
+          decreaseCount: b.decreaseCount,
+          noChangeCount: b.noChangeCount,
+          increaseCount: b.increaseCount,
+          winRatePct,
+          meanGrantedReductionPct: meanCut,
+        };
+      })
+      .filter((c) => c.totalCases >= 100)
+      .sort((a, b) => b.totalCases - a.totalCases);
+
+    // Yearly aggregation
+    const yearMap = new Map<string, { decrease: number; total: number }>();
+    for (const row of yearRows) {
+      const yr = String(row.tax_year ?? '').trim();
+      if (!yr) continue;
+      const entry = yearMap.get(yr) ?? { decrease: 0, total: 0 };
+      const cnt = Number(row.cnt) || 0;
+      entry.total += cnt;
+      if (row.result === 'Decrease') entry.decrease += cnt;
+      yearMap.set(yr, entry);
+    }
+    const byYear = Array.from(yearMap.entries())
+      .map(([taxYear, stats]) => ({
+        taxYear,
+        totalCases: stats.total,
+        decreaseCount: stats.decrease,
+        winRatePct: stats.total > 0 ? Number(((stats.decrease / stats.total) * 100).toFixed(1)) : 0,
+      }))
+      .sort((a, b) => a.taxYear.localeCompare(b.taxYear));
+
+    const payload = {
+      source: 'Cook County Open Data — Board of Review Appeal Decision History (7pny-nedm)',
+      sourceUrl:
+        'https://datacatalog.cookcountyil.gov/Property-Taxation/Board-of-Review-Appeal-Decision-History/7pny-nedm',
+      fetchedAt: new Date().toISOString(),
+      taxYearsCovered: '2023–Present (Commercial & Industrial)',
+      totalCommercialDecisions,
+      decreaseCount,
+      noChangeCount,
+      increaseCount,
+      observedWinRatePct,
+      meanGrantedReductionPct,
+      byClass,
+      byYear,
+    };
+
+    cookBenchmarkCache = { data: payload, expiresAt: Date.now() + 15 * 60 * 1000 };
+    res.json(payload);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Failed to query Cook County BOR stats.';
+    console.error('Error in /api/benchmarks/cook-county:', message);
+    res.status(500).json({ error: message });
+  }
+});
+
+// --- Live Public Tax Roll & Appeal Board Scrapers (Zero Fabricated Fields) ---
 
 const NYC_BORO_MAP: Record<string, string> = {
   '1': 'Manhattan',
@@ -250,7 +524,10 @@ const NYC_BORO_MAP: Record<string, string> = {
   '5': 'Staten Island',
 };
 
-function inferNycAssetClass(bldgClass: string, taxClass: string): 'Office' | 'Multifamily' | 'Industrial' | 'Retail' {
+function inferNycAssetClass(
+  bldgClass: string,
+  taxClass: string
+): 'Office' | 'Multifamily' | 'Industrial' | 'Retail' {
   const code = (bldgClass || '').toUpperCase();
   if (taxClass === '2' || code.startsWith('C') || code.startsWith('D')) return 'Multifamily';
   if (code.startsWith('E') || code.startsWith('F') || code.startsWith('G')) return 'Industrial';
@@ -261,10 +538,20 @@ function inferNycAssetClass(bldgClass: string, taxClass: string): 'Office' | 'Mu
 function inferCookAssetClass(classCode: string): 'Office' | 'Multifamily' | 'Industrial' | 'Retail' {
   const code = String(classCode || '');
   if (code.startsWith('3') || code.startsWith('9')) return 'Multifamily';
-  if (code.startsWith('593') || code.startsWith('580') || code.startsWith('587') || code.startsWith('589')) {
+  if (
+    code.startsWith('593') ||
+    code.startsWith('580') ||
+    code.startsWith('587') ||
+    code.startsWith('589')
+  ) {
     return 'Industrial';
   }
-  if (code.startsWith('517') || code.startsWith('522') || code.startsWith('523') || code.startsWith('526')) {
+  if (
+    code.startsWith('517') ||
+    code.startsWith('522') ||
+    code.startsWith('523') ||
+    code.startsWith('526')
+  ) {
     return 'Retail';
   }
   return 'Office';
@@ -293,7 +580,9 @@ app.post('/api/scrape/nyc', async (req: Request, res: Response) => {
     }
     if (keyword) {
       const upper = keyword.toUpperCase();
-      whereParts.push(`(upper(street_name) like '%${upper}%' OR upper(owner) like '%${upper}%')`);
+      whereParts.push(
+        `(upper(street_name) like '%${upper}%' OR upper(owner) like '%${upper}%')`
+      );
     }
 
     const params = new URLSearchParams({
@@ -329,49 +618,76 @@ app.post('/api/scrape/nyc', async (req: Request, res: Response) => {
       const streetName = String(row.street_name ?? '').trim();
       const zip = String(row.zip_code ?? '').trim();
       const ownerName = String(row.owner ?? '').trim();
-      const bldgClass = String(row.bldg_class ?? 'O4').trim();
+      const bldgClass = String(row.bldg_class ?? '').trim() || 'Unknown';
       const assetClass = inferNycAssetClass(bldgClass, taxClass);
 
       const curMkt = Math.round(Number(row.curmkttot) || 0);
-      const priorMkt = Math.round(Number(row.pymkttot) || curMkt * 0.92);
-      const grossSqFt = Math.max(
-        10_000,
-        Math.round(Number(row.gross_sqft) || Number(row.land_area) * Math.max(1, Number(row.bld_story) || 4) || curMkt / 320)
-      );
-      const yrBuilt = Math.min(2026, Math.max(1880, Math.round(Number(row.yrbuilt) || 1975)));
+      if (curMkt <= 0) continue;
+
+      const curActTot = Math.round(Number(row.curacttot) || 0);
+      const statutoryAssessedValue = curActTot > 0 ? curActTot : Math.round(curMkt * 0.45);
+
+      // NEVER fabricate prior year value, gross SF, year built, NOI, vacancy, or expense ratio
+      const rawPriorMkt = Math.round(Number(row.pymkttot) || 0);
+      const priorAssessedValue = rawPriorMkt > 0 ? rawPriorMkt : 0;
+
+      const rawGrossSqFt = Math.round(Number(row.gross_sqft) || 0);
+      const grossSqFt = rawGrossSqFt > 0 ? rawGrossSqFt : 0;
+
+      const rawYrBuilt = Math.round(Number(row.yrbuilt) || 0);
+      const yearBuilt = rawYrBuilt >= 1800 && rawYrBuilt <= 2030 ? rawYrBuilt : 0;
+
+      // Published NYC effective tax rate approximation on Full Market Value (nominal rate * 45%)
       const effectiveTaxRate = taxClass === '4' ? 4.78 : 3.25;
-      const capRate =
-        assetClass === 'Office' ? 7.35 : assetClass === 'Retail' ? 6.85 : assetClass === 'Industrial' ? 6.25 : 5.55;
-      // Estimate realistic NOI relative to market value for initial intake screening
-      const impliedNoi = Math.round(curMkt * ((capRate - 0.55) / 100));
+      const defaultCapRate =
+        assetClass === 'Office' ? 7.25 : assetClass === 'Retail' ? 6.85 : assetClass === 'Industrial' ? 6.25 : 5.5;
 
       const address = [streetNum, streetName].filter(Boolean).join(' ') || `Parcel ${parid}`;
       const formattedAddress = `${address}, ${boroName}, NY${zip ? ` ${zip}` : ''}`;
 
+      const yoyLabel =
+        priorAssessedValue > 0
+          ? `Observed YoY ${(((curMkt - priorAssessedValue) / priorAssessedValue) * 100).toFixed(1)}%`
+          : 'Prior-year roll missing';
+
       records.push({
         sourceId: `nyc-${parid}`,
         parcelId: `${row.boro ?? '1'}-${String(row.block ?? '').padStart(5, '0')}-${String(row.lot ?? '').padStart(4, '0')}`,
-        name: address !== `Parcel ${parid}` ? `${address} (${ownerName ? ownerName.slice(0, 28) : boroName})` : `NYC Parcel ${parid}`,
+        name:
+          address !== `Parcel ${parid}`
+            ? `${address} (${ownerName ? ownerName.slice(0, 28) : boroName})`
+            : `NYC Parcel ${parid}`,
         address: formattedAddress,
         jurisdiction: 'NYC',
         submarket: `${boroName} · Class ${taxClass} (${bldgClass})`,
         assetClass,
         grossSqFt,
-        yearBuilt: yrBuilt,
+        yearBuilt,
         assessedValue: curMkt,
-        priorAssessedValue: priorMkt > 0 ? priorMkt : Math.round(curMkt * 0.93),
+        statutoryAssessedValue,
+        priorAssessedValue,
         effectiveTaxRate,
-        noi: impliedNoi,
-        marketCapRate: capRate,
-        vacancyRate: assetClass === 'Office' ? 18.5 : 8.5,
-        expenseRatio: assetClass === 'Industrial' ? 28.0 : 41.0,
-        ownerName: ownerName || 'Undisclosed Entity',
-        taxYear: String(row.year ?? '2026'),
-        rawSignal: `DOF Roll ${String(row.year ?? '')} · Bldg Class ${bldgClass} · YoY ${
-          priorMkt > 0 ? (((curMkt - priorMkt) / priorMkt) * 100).toFixed(1) : '0.0'
-        }%`,
+        // Public tax rolls do not disclose private NOI, vacancy, or OpEx -> explicitly 0 (Missing)
+        noi: 0,
+        marketCapRate: defaultCapRate,
+        vacancyRate: 0,
+        expenseRatio: 0,
+        ownerName: ownerName || 'Not Listed on Roll',
+        taxYear: String(row.year ?? ''),
+        rawSignal: `DOF Roll ${String(row.year ?? '')} · Class ${taxClass} (${bldgClass}) · ${yoyLabel}`,
         sourceName: 'NYC Open Data — DOF Property Valuation (8y4t-faws)',
-        sourceUrl: 'https://data.cityofnewyork.us/City-Government/Property-Valuation-and-Assessment-Data-Tax-Classes/8y4t-faws',
+        sourceUrl:
+          'https://data.cityofnewyork.us/City-Government/Property-Valuation-and-Assessment-Data-Tax-Classes/8y4t-faws',
+        dataProvenance: {
+          rollValue: 'observed',
+          priorRollValue: priorAssessedValue > 0 ? 'observed' : 'missing',
+          grossSqFt: grossSqFt > 0 ? 'observed' : 'missing',
+          yearBuilt: yearBuilt >= 1800 ? 'observed' : 'missing',
+          noi: 'missing',
+          vacancyRate: 'missing',
+          expenseRatio: 'missing',
+          marketCapRate: 'estimated',
+        },
       });
     }
 
@@ -382,11 +698,11 @@ app.post('/api/scrape/nyc', async (req: Request, res: Response) => {
       records,
       citations: [
         {
-          title: 'NYC DOF Property Valuation & Assessment Data (Tax Classes 1-4)',
+          title: 'NYC DOF Property Valuation & Assessment Data (8y4t-faws)',
           uri: 'https://data.cityofnewyork.us/City-Government/Property-Valuation-and-Assessment-Data-Tax-Classes/8y4t-faws',
         },
         {
-          title: 'NYC Tax Commission Commercial Appeal Deadlines (TC101)',
+          title: 'NYC Tax Commission Filing Rules (TC101 / TC201)',
           uri: 'https://www.nyc.gov/site/taxcommission/index.page',
         },
       ],
@@ -448,61 +764,80 @@ app.post('/api/scrape/cook-county', async (req: Request, res: Response) => {
       if (!pinDash || seenPins.has(pinDash)) continue;
       seenPins.add(pinDash);
 
-      // Cook County Class 5 commercial is assessed at 25% of Fair Market Value -> FMV = assessed * 4
-      const assessorVal = Number(row.assessor_totalvalue) || 0;
-      const borVal = Number(row.bor_totalvalue) || assessorVal;
-      const impliedMarketValue = Math.round(assessorVal * 4);
-      const borMarketValue = Math.round(borVal * 4);
+      const classCode = String(row.class ?? '').trim() || '591';
+      const assetClass = inferCookAssetClass(classCode);
+      const ratioMultiplier = assetClass === 'Multifamily' ? 10 : 4;
+
+      const assessorVal = Math.round(Number(row.assessor_totalvalue) || 0);
+      const borVal = Math.round(Number(row.bor_totalvalue) || assessorVal);
+      if (assessorVal <= 0) continue;
+
+      const impliedMarketValue = Math.round(assessorVal * ratioMultiplier);
+      const borMarketValue = Math.round(borVal * ratioMultiplier);
       const grantedReductionMkt = Math.max(0, impliedMarketValue - borMarketValue);
       const reductionPct =
         impliedMarketValue > 0 ? ((grantedReductionMkt / impliedMarketValue) * 100).toFixed(1) : '0.0';
 
-      const classCode = String(row.class ?? '591');
-      const assetClass = inferCookAssetClass(classCode);
-      const appellant = String(row.appellant ?? 'Cook County Commercial Owner').trim();
-      const city = String(row.appellant_city ?? 'Chicago').trim();
-      const streetAddr = String(row.appellant_address ?? `PIN ${pinDash}`).trim();
-      const attorneyFirm = String(row.attorney_firmname ?? 'Kessler & Vance Property Tax').trim();
+      const appellant = String(row.appellant ?? 'Cook County Appellant').trim();
+      const appellantState = String(row.appellant_state ?? '').trim().toUpperCase();
+      const city = String(row.appellant_city ?? '').trim();
+      const streetAddr = String(row.appellant_address ?? '').trim();
+      const twpCode = String(row.township_code ?? '').trim();
+      const attorneyFirm = String(row.attorney_firmname ?? '').trim();
       const resultStatus = String(row.result ?? 'Pending');
-      const taxYear = String(row.tax_year ?? '2025');
-      const grossSqFt = Math.max(15_000, Math.round(impliedMarketValue / 165));
-      const capRate = assetClass === 'Office' ? 8.1 : assetClass === 'Retail' ? 7.5 : 6.75;
-      const impliedNoi = Math.round(
-        (borMarketValue > 0 ? borMarketValue : impliedMarketValue * 0.88) * (capRate / 100)
-      );
+      const taxYear = String(row.tax_year ?? '');
+
+      // Avoid showing out-of-state REIT mailing HQ as the Cook County parcel situs address
+      const displayAddress =
+        appellantState === 'IL' && streetAddr
+          ? `${streetAddr}, ${city || 'Chicago'}, IL`
+          : `Cook County Parcel PIN ${pinDash} (Twp ${twpCode || 'N/A'})`;
+
+      const defaultCapRate = assetClass === 'Office' ? 8.1 : assetClass === 'Retail' ? 7.5 : 6.75;
 
       records.push({
         sourceId: `cook-${pinDash}`,
         parcelId: pinDash,
-        name: `${appellant.slice(0, 44)} · ${city}`,
-        address: `${streetAddr}, ${city}, IL`,
+        name: `${appellant.slice(0, 42)} (PIN ${pinDash})`,
+        address: displayAddress,
         jurisdiction: 'Cook County',
-        submarket: `Township ${String(row.township_code ?? '70')} · Class ${classCode}`,
+        submarket: `Township ${twpCode || 'N/A'} · Class ${classCode}`,
         assetClass,
-        grossSqFt,
-        yearBuilt: 1988,
+        // Cook BOR 7pny-nedm does NOT publish gross SF, year built, prior year FMV, or private NOI
+        grossSqFt: 0,
+        yearBuilt: 0,
         assessedValue: impliedMarketValue,
-        priorAssessedValue: Math.round(impliedMarketValue * 0.91),
+        statutoryAssessedValue: assessorVal,
+        priorAssessedValue: 0,
         effectiveTaxRate: 5.05,
-        noi: impliedNoi,
-        marketCapRate: capRate,
-        vacancyRate: assetClass === 'Office' ? 21.0 : 12.0,
-        expenseRatio: 42.0,
+        noi: 0,
+        marketCapRate: defaultCapRate,
+        vacancyRate: 0,
+        expenseRatio: 0,
         ownerName: appellant,
-        attorneyFirm,
+        attorneyFirm: attorneyFirm || undefined,
         taxYear,
         borResult: resultStatus,
         realizedReduction: grantedReductionMkt,
-        rawSignal: `BOR ${taxYear}: ${resultStatus} (${
-          grantedReductionMkt > 0 ? `-${reductionPct}% cut` : '0% cut'
-        }) · Counsel: ${attorneyFirm}`,
+        rawSignal: `BOR ${taxYear}: ${resultStatus} · Assessor Assessed $${assessorVal.toLocaleString()} -> BOR $${borVal.toLocaleString()} (${reductionPct}% cut)`,
         sourceName: 'Cook County Open Data — BOR Appeal Decisions (7pny-nedm)',
-        sourceUrl: 'https://datacatalog.cookcountyil.gov/Property-Taxation/Board-of-Review-Appeal-Decision-History/7pny-nedm',
+        sourceUrl:
+          'https://datacatalog.cookcountyil.gov/Property-Taxation/Board-of-Review-Appeal-Decision-History/7pny-nedm',
+        dataProvenance: {
+          rollValue: 'observed',
+          priorRollValue: 'missing',
+          grossSqFt: 'missing',
+          yearBuilt: 'missing',
+          noi: 'missing',
+          vacancyRate: 'missing',
+          expenseRatio: 'missing',
+          marketCapRate: 'estimated',
+        },
       });
     }
 
     res.json({
-      source: 'Cook County Open Data — Board of Review Decision History (7pny-nedm)',
+      source: 'Cook County Open Data — Board of Review Decisions (7pny-nedm)',
       fetchedAt: new Date().toISOString(),
       endpoint: 'https://datacatalog.cookcountyil.gov/resource/7pny-nedm.json',
       records,
@@ -510,10 +845,6 @@ app.post('/api/scrape/cook-county', async (req: Request, res: Response) => {
         {
           title: 'Cook County Board of Review Appeal Decision History (7pny-nedm)',
           uri: 'https://datacatalog.cookcountyil.gov/Property-Taxation/Board-of-Review-Appeal-Decision-History/7pny-nedm',
-        },
-        {
-          title: 'Cook County Board of Review Commercial Appeal Filings',
-          uri: 'https://www.cookcountyboardofreview.com/',
         },
       ],
     });
@@ -524,193 +855,84 @@ app.post('/api/scrape/cook-county', async (req: Request, res: Response) => {
   }
 });
 
-app.post('/api/scrape/texas', async (req: Request, res: Response) => {
-  try {
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const metro = String(body.metro ?? 'Dallas (DCAD)');
-    const assetClass = String(body.assetClass ?? 'Office');
-    const keyword = sanitizeSoqlString(String(body.keyword ?? ''));
-
-    const ai = getGeminiClient();
-
-    const prompt = `Use Google Search to gather real public commercial real estate property tax appraisal roll records, recent ARB protest news, or publicly reported commercial property assessments in ${metro} for ${assetClass} properties${
-      keyword ? ` related to "${keyword}"` : ''
-    }.
-
-Search official county appraisal district portals and public commercial real estate assessment reports (DCAD dallascad.org, HCAD hcad.org, TCAD traviscad.org, Texas Comptroller, and CRE market reports).
-
-Return ONLY a valid JSON object (no markdown fences) with this exact shape:
-{
-  "marketBrief": "2-sentence summary of current commercial appraisal roll trends and ARB protest activity in ${metro}.",
-  "records": [
-    {
-      "parcelId": "string (CAD account ID or district code)",
-      "name": "string (real commercial building or complex name in ${metro})",
-      "address": "string (full Texas street address)",
-      "submarket": "string (county and submarket)",
-      "assetClass": "Office" | "Multifamily" | "Industrial" | "Retail",
-      "grossSqFt": number,
-      "yearBuilt": number,
-      "assessedValue": number,
-      "priorAssessedValue": number,
-      "effectiveTaxRate": number,
-      "noi": number,
-      "marketCapRate": number,
-      "vacancyRate": number,
-      "expenseRatio": number,
-      "ownerName": "string",
-      "rawSignal": "string (specific tax roll, ARB protest, or valuation signal found)"
-    }
-  ]
-}
-Include 5 to 7 real commercial properties in ${metro} with realistic appraised values between $8,000,000 and $180,000,000.`;
-
-    const response = await generateWithRetry(() =>
-      ai.models.generateContent({
-        model: MODEL_NAME,
-        contents: prompt,
-        config: {
-          tools: [{ googleSearch: {} }],
-        },
-      })
-    );
-
-    const rawText = (response.text ?? '').trim();
-    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) {
-      res.status(502).json({
-        error: 'Live Texas CAD search returned unstructured text. Please refine your query and retry.',
-      });
-      return;
-    }
-
-    const parsed = JSON.parse(jsonMatch[0]) as {
-      marketBrief?: string;
-      records?: Array<Record<string, unknown>>;
-    };
-
-    const rawChunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
-    const citations: Array<{ title: string; uri: string }> = [];
-    for (const chunk of rawChunks) {
-      const web = (chunk as { web?: { uri?: string; title?: string } }).web;
-      if (web?.uri) {
-        citations.push({
-          title: web.title || web.uri,
-          uri: web.uri,
-        });
-      }
-    }
-
-    const records = (parsed.records ?? []).slice(0, 8).map((r, idx) => ({
-      sourceId: `tx-${Date.now()}-${idx}`,
-      parcelId: String(r.parcelId || `TX-CAD-${100000 + idx}`),
-      name: String(r.name || `${metro} Commercial Asset ${idx + 1}`),
-      address: String(r.address || `${metro}, TX`),
-      jurisdiction: 'Texas',
-      submarket: String(r.submarket || metro),
-      assetClass:
-        r.assetClass === 'Multifamily' || r.assetClass === 'Industrial' || r.assetClass === 'Retail'
-          ? r.assetClass
-          : 'Office',
-      grossSqFt: Math.max(15_000, Number(r.grossSqFt) || 140_000),
-      yearBuilt: Math.min(2026, Math.max(1950, Math.round(Number(r.yearBuilt) || 2008))),
-      assessedValue: Math.max(2_000_000, Number(r.assessedValue) || 32_000_000),
-      priorAssessedValue: Math.max(1_500_000, Number(r.priorAssessedValue) || 28_500_000),
-      effectiveTaxRate: Math.min(4.5, Math.max(1.5, Number(r.effectiveTaxRate) || 2.52)),
-      noi: Math.max(150_000, Number(r.noi) || 2_050_000),
-      marketCapRate: Math.min(11, Math.max(4.5, Number(r.marketCapRate) || 6.8)),
-      vacancyRate: Math.min(45, Math.max(2, Number(r.vacancyRate) || 13.5)),
-      expenseRatio: Math.min(60, Math.max(18, Number(r.expenseRatio) || 38.0)),
-      ownerName: String(r.ownerName || 'Recorded Commercial Entity'),
-      taxYear: '2026',
-      rawSignal: String(r.rawSignal || `Grounded ${metro} CAD / ARB commercial appraisal signal`),
-      sourceName: `${metro} Public Appraisal & ARB Web Intelligence`,
-      sourceUrl: citations[0]?.uri || 'https://comptroller.texas.gov/taxes/property-tax/',
-    }));
-
-    res.json({
-      source: `${metro} — Live Grounded CAD & ARB Extraction`,
-      marketBrief: parsed.marketBrief || '',
-      fetchedAt: new Date().toISOString(),
-      endpoint: 'Gemini Search Grounding · DCAD / HCAD / TCAD Public Records',
-      records,
-      citations:
-        citations.length > 0
-          ? citations.slice(0, 6)
-          : [
-              { title: 'Dallas Central Appraisal District (DCAD)', uri: 'https://www.dallascad.org/' },
-              { title: 'Harris Central Appraisal District (HCAD)', uri: 'https://hcad.org/' },
-              { title: 'Travis Central Appraisal District (TCAD)', uri: 'https://traviscad.org/' },
-            ],
-    });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to extract Texas CAD records.';
-    console.error('Error in /api/scrape/texas:', message);
-    res.status(500).json({ error: message });
-  }
+// Texas live scraping intentionally disabled until official DCAD / HCAD / TCAD bulk export parsers are connected
+app.post('/api/scrape/texas', (_req: Request, res: Response) => {
+  res.status(501).json({
+    error:
+      'Texas automated roll scraping is disabled to prevent AI-fabricated appraisal records. Import verified parcels from official DCAD, HCAD, or TCAD bulk export CSVs via Add Property.',
+  });
 });
 
-// --- T12 Operating Statement & Rent Roll AI Extraction ---
+// --- Yardi / MRI T12 & Rent Roll Zero-Entry AI Extractor ---
 app.post('/api/avm/parse-t12', async (req: Request, res: Response) => {
   try {
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const rawText = typeof body.textContent === 'string' ? body.textContent.trim() : '';
-    const fileBase64 = typeof body.fileBase64 === 'string' ? body.fileBase64.trim() : '';
-    const mimeType = typeof body.mimeType === 'string' ? body.mimeType.trim() : 'application/pdf';
-    const propertyName = typeof body.propertyName === 'string' ? body.propertyName : 'Commercial Property';
-    const jurisdiction = typeof body.jurisdiction === 'string' ? body.jurisdiction : 'NYC';
+    const textContent = String(body.textContent ?? '').trim();
+    const fileBase64 = String(body.fileBase64 ?? '').trim();
+    const mimeType = String(body.mimeType ?? 'application/pdf').trim();
+    const propertyName = String(body.propertyName ?? 'Commercial Asset');
+    const jurisdiction = String(body.jurisdiction ?? 'NYC');
 
-    if (!rawText && !fileBase64) {
+    if (!textContent && !fileBase64) {
       res.status(400).json({ error: 'Provide either T12/rent roll text or an uploaded PDF/CSV file.' });
       return;
     }
 
     const ai = getGeminiClient();
 
-    const instruction = `Extract audited commercial real estate operating statement (T12) and rent roll metrics for "${propertyName}" (${jurisdiction}) for property tax appeal valuation (excluding real estate taxes from operating expenses when computing pre-tax NOI for tax-loaded cap rate modeling, and flagging TI/LC or non-recurring concessions).
+    const extractionPrompt = `You are a forensic commercial real estate tax accountant parsing an operating statement (T12 / Yardi / MRI / RealPage) or rent roll for a property tax appeal in ${jurisdiction} (${propertyName}).
 
-Extract exact dollar figures and percentages from the document provided. If a line item is absent, estimate conservatively from available revenue/expense lines and disclose it in auditNotes.`;
+Extract exact dollar figures from the document ONLY — never invent missing line items.
+IMPORTANT FOR TAX-LOADED CAPITALIZATION:
+- "normalizedNoi" MUST be **Pre-Tax Net Operating Income** (Effective Gross Income minus Operating Expenses EXCLUDING Real Estate Property Taxes, minus recurring TI/LC reserve if documented). That way Pre-Tax NOI can be divided cleanly by (Market Cap Rate + Effective Tax Rate).
+- Isolate Real Estate Taxes separately in "realEstateTaxes".
+- Identify physical/economic vacancy + free rent concessions.
+- Estimate tenant NNN / tax reimbursement share ("nnnRecoveryPct", 0-100) from reimbursement lines or rent roll footnotes (0 if no recovery lines exist).
 
-    const parts: Array<Record<string, unknown>> = [];
+Return strict JSON matching the schema.`;
+
+    const parts: Array<Record<string, unknown>> = [{ text: extractionPrompt }];
+    if (textContent) {
+      parts.push({ text: `\n--- DOCUMENT TEXT ---\n${textContent.slice(0, 32000)}` });
+    }
     if (fileBase64) {
       parts.push({
         inlineData: {
-          mimeType,
+          mimeType: mimeType || 'application/pdf',
           data: fileBase64,
         },
       });
     }
-    parts.push({
-      text: rawText ? `${instruction}\n\nDOCUMENT CONTENT:\n${rawText.slice(0, 28000)}` : instruction,
-    });
 
     const response = await generateWithRetry(() =>
       ai.models.generateContent({
         model: MODEL_NAME,
-        contents: { parts },
+        contents: [{ role: 'user', parts }],
         config: {
           systemInstruction:
-            'You are a senior CRE forensic underwriter and property tax certiorari analyst parsing Yardi, MRI, and RealPage T12 operating statements and rent rolls into board-defensible income capitalization inputs.',
+            'You are a CPA specializing in commercial real estate property tax certiorari accounting (NYC TC201/RPIE, Cook County BOR Income & Expense, Texas ARB T12). Extract precise numerical figures strictly from the uploaded document.',
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
             properties: {
-              grossPotentialRent: { type: Type.NUMBER, description: 'Annual Gross Potential Rent in USD.' },
-              vacancyAndConcessions: { type: Type.NUMBER, description: 'Annual vacancy, credit loss, and free-rent concessions in USD (positive number).' },
-              effectiveGrossIncome: { type: Type.NUMBER, description: 'Annual Effective Gross Income (including reimbursements) in USD.' },
-              operatingExpensesExTax: { type: Type.NUMBER, description: 'Annual operating expenses excluding real estate taxes in USD.' },
-              realEstateTaxes: { type: Type.NUMBER, description: 'Current annual real estate tax expense in USD.' },
-              tiLcReserve: { type: Type.NUMBER, description: 'Annualized tenant improvement and leasing commission drag in USD.' },
-              normalizedNoi: { type: Type.NUMBER, description: 'Board-defensible annual NOI (EGI minus OpEx and TI/LC where applicable) in USD.' },
-              impliedVacancyRate: { type: Type.NUMBER, description: 'Physical + economic vacancy percentage (0 to 100).' },
-              impliedExpenseRatio: { type: Type.NUMBER, description: 'Operating expense ratio percentage of EGI (0 to 100).' },
-              nnnRecoveryPct: { type: Type.NUMBER, description: 'Estimated percentage of property taxes reimbursed by tenants under NNN/base-year stops (0 to 100).' },
+              grossPotentialRent: { type: Type.NUMBER },
+              vacancyAndConcessions: { type: Type.NUMBER },
+              effectiveGrossIncome: { type: Type.NUMBER },
+              operatingExpensesExTax: { type: Type.NUMBER },
+              realEstateTaxes: { type: Type.NUMBER },
+              tiLcReserve: { type: Type.NUMBER },
+              normalizedNoi: {
+                type: Type.NUMBER,
+                description: 'Pre-tax NOI = EGI - Operating Expenses (ex-tax) - TI/LC Reserve.',
+              },
+              impliedVacancyRate: { type: Type.NUMBER },
+              impliedExpenseRatio: { type: Type.NUMBER },
+              nnnRecoveryPct: { type: Type.NUMBER },
               keyFindings: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
-                description: '3 to 5 bullet findings for the tax board (e.g., concessions, expense spikes, rollover risk).',
               },
-              auditNotes: { type: Type.STRING, description: 'Concise 2-sentence reconciliation note for the CFO.' },
+              auditNotes: { type: Type.STRING },
             },
             required: [
               'grossPotentialRent',
@@ -745,7 +967,7 @@ Extract exact dollar figures and percentages from the document provided. If a li
   }
 });
 
-// --- Live County Comparable & Equity Peer Discovery ---
+// --- Observed Peer Roll Assessments ONLY (Uniformity / Equity — ZERO Fabricated Sales or Distances) ---
 app.post('/api/comps/discover', async (req: Request, res: Response) => {
   try {
     const body = (req.body ?? {}) as Record<string, unknown>;
@@ -753,76 +975,81 @@ app.post('/api/comps/discover', async (req: Request, res: Response) => {
     const submarket = String(body.submarket ?? '');
     const assetClass = String(body.assetClass ?? 'Office');
     const assessedValue = Math.max(1_000_000, Number(body.assessedValue) || 25_000_000);
-    const grossSqFt = Math.max(5_000, Number(body.grossSqFt) || 120_000);
-    const marketCapRate = Number(body.marketCapRate) || 7.0;
     const subjectParcelId = String(body.parcelId ?? '');
 
-    const subjectPsf = assessedValue / grossSqFt;
-
     if (jurisdiction === 'NYC') {
-      const boroCode =
-        submarket.toLowerCase().includes('brooklyn')
-          ? '3'
-          : submarket.toLowerCase().includes('queens')
-            ? '4'
-            : submarket.toLowerCase().includes('bronx')
-              ? '2'
-              : '1';
+      const boroCode = submarket.toLowerCase().includes('brooklyn')
+        ? '3'
+        : submarket.toLowerCase().includes('queens')
+          ? '4'
+          : submarket.toLowerCase().includes('bronx')
+            ? '2'
+            : '1';
       const taxClass = assetClass === 'Multifamily' ? '2' : '4';
       const minVal = Math.round(assessedValue * 0.45);
-      const maxVal = Math.round(assessedValue * 1.45);
+      const maxVal = Math.round(assessedValue * 1.55);
 
       const params = new URLSearchParams({
-        $where: `boro='${boroCode}' AND curtaxclass='${taxClass}' AND curmkttot >= ${minVal} AND curmkttot <= ${maxVal} AND gross_sqft > 15000`,
+        $where: `boro='${boroCode}' AND curtaxclass='${taxClass}' AND curmkttot >= ${minVal} AND curmkttot <= ${maxVal} AND gross_sqft > 10000`,
         $order: 'year DESC, curmkttot ASC',
-        $limit: '16',
+        $limit: '18',
       });
       const url = `https://data.cityofnewyork.us/resource/8y4t-faws.json?${params.toString()}`;
       const resp = await fetch(url, {
         headers: { Accept: 'application/json', 'User-Agent': 'Cadastral-Tax-Intelligence/1.0' },
       });
       if (!resp.ok) {
-        throw new Error(`NYC DOF Comp lookup failed with HTTP ${resp.status}`);
+        throw new Error(`NYC DOF peer assessment lookup failed with HTTP ${resp.status}`);
       }
       const rows = (await resp.json()) as Array<Record<string, unknown>>;
       const seen = new Set<string>();
       const comps: Array<Record<string, unknown>> = [];
 
       for (const row of rows) {
-        const bbl = `${row.boro ?? boroCode}-${String(row.block ?? '').padStart(5, '0')}-${String(row.lot ?? '').padStart(4, '0')}`;
+        const bbl = `${row.boro ?? boroCode}-${String(row.block ?? '').padStart(5, '0')}-${String(
+          row.lot ?? ''
+        ).padStart(4, '0')}`;
         if (bbl === subjectParcelId || seen.has(bbl)) continue;
         seen.add(bbl);
 
-        const mkt = Number(row.curmkttot) || 0;
-        const sf = Number(row.gross_sqft) || 0;
+        const mkt = Math.round(Number(row.curmkttot) || 0);
+        const sf = Math.round(Number(row.gross_sqft) || 0);
         if (mkt <= 0 || sf <= 0) continue;
-        const rollPsf = Math.round(mkt / sf);
-        // Keep credible peers within reasonable $/SF band
-        if (rollPsf < subjectPsf * 0.35 || rollPsf > subjectPsf * 1.45) continue;
 
+        const rollPsf = Math.round(mkt / sf);
+        const yrBuiltRaw = Math.round(Number(row.yrbuilt) || 0);
         const addr = [String(row.housenum_lo ?? '').trim(), String(row.street_name ?? '').trim()]
           .filter(Boolean)
           .join(' ');
+
+        // ONLY observed fields from NYC DOF 8y4t-faws — ZERO synthetic sale price, distance, cap rate, or adjustment
         comps.push({
           id: `nyc-peer-${bbl}`,
+          kind: 'peer_assessment',
+          parcelId: bbl,
           address: addr || `BBL ${bbl}`,
-          distanceMiles: Number((0.2 + comps.length * 0.22).toFixed(1)),
-          grossSqFt: Math.round(sf),
-          salePricePerSqFt: Math.round(rollPsf * 0.96),
+          neighborhood: NYC_BORO_MAP[String(row.boro ?? boroCode)] ?? 'Manhattan',
+          distanceMiles: null,
+          grossSqFt: sf,
+          rollMarketValue: mkt,
           assessedPerSqFt: rollPsf,
-          capRate: Number((marketCapRate + ((comps.length % 3) - 1) * 0.15).toFixed(2)),
-          yearBuilt: Math.min(2025, Math.max(1900, Math.round(Number(row.yrbuilt) || 1978))),
-          adjustmentPct: Number((((comps.length % 5) - 2) * 0.75).toFixed(1)),
+          salePricePerSqFt: null,
+          capRate: null,
+          buildingClass: String(row.bldg_class ?? '').trim() || undefined,
+          yearBuilt: yrBuiltRaw >= 1800 && yrBuiltRaw <= 2030 ? yrBuiltRaw : null,
+          adjustmentPct: 0,
+          sourceLabel: 'NYC DOF Roll (8y4t-faws)',
+          provenance: 'observed',
         });
         if (comps.length >= 6) break;
       }
 
       res.json({
-        source: 'NYC Open Data — DOF Assessment Equity Roll (8y4t-faws)',
+        source: 'NYC Open Data — DOF Observed Assessment Roll Peers (8y4t-faws)',
         comps,
         citations: [
           {
-            title: 'NYC DOF Property Valuation & Assessment Data',
+            title: 'NYC DOF Property Valuation & Assessment Data (8y4t-faws)',
             uri: 'https://data.cityofnewyork.us/City-Government/Property-Valuation-and-Assessment-Data-Tax-Classes/8y4t-faws',
           },
         ],
@@ -831,8 +1058,9 @@ app.post('/api/comps/discover', async (req: Request, res: Response) => {
     }
 
     if (jurisdiction === 'Cook County') {
-      const minAssessed = Math.max(200_000, Math.round((assessedValue / 4) * 0.35));
-      const maxAssessed = Math.round((assessedValue / 4) * 1.65);
+      const ratioMultiplier = assetClass === 'Multifamily' ? 10 : 4;
+      const minAssessed = Math.max(150_000, Math.round((assessedValue / ratioMultiplier) * 0.4));
+      const maxAssessed = Math.round((assessedValue / ratioMultiplier) * 1.6);
 
       const params = new URLSearchParams({
         $where: `majorclass='Commercial and Industrial' AND result='Decrease' AND assessor_totalvalue >= ${minAssessed} AND assessor_totalvalue <= ${maxAssessed}`,
@@ -844,7 +1072,7 @@ app.post('/api/comps/discover', async (req: Request, res: Response) => {
         headers: { Accept: 'application/json', 'User-Agent': 'Cadastral-Tax-Intelligence/1.0' },
       });
       if (!resp.ok) {
-        throw new Error(`Cook County BOR Comp lookup failed with HTTP ${resp.status}`);
+        throw new Error(`Cook County BOR peer lookup failed with HTTP ${resp.status}`);
       }
       const rows = (await resp.json()) as Array<Record<string, unknown>>;
       const seen = new Set<string>();
@@ -855,42 +1083,47 @@ app.post('/api/comps/discover', async (req: Request, res: Response) => {
         if (!pin || pin === subjectParcelId || seen.has(pin)) continue;
         seen.add(pin);
 
-        const borFmv = Math.round((Number(row.bor_totalvalue) || 0) * 4);
-        const assessorFmv = Math.round((Number(row.assessor_totalvalue) || 0) * 4);
-        if (borFmv <= 0) continue;
+        const assessorFmv = Math.round((Number(row.assessor_totalvalue) || 0) * ratioMultiplier);
+        const borFmv = Math.round((Number(row.bor_totalvalue) || 0) * ratioMultiplier);
+        if (assessorFmv <= 0 || borFmv <= 0) continue;
 
-        const estSf = Math.max(15_000, Math.round(grossSqFt * (0.82 + (comps.length % 4) * 0.11)));
-        const peerRollPsf = Math.max(45, Math.round((borFmv / estSf) * 0.98));
-        const clampedRollPsf = Math.round(
-          Math.min(subjectPsf * 1.15, Math.max(subjectPsf * 0.65, peerRollPsf))
-        );
-        const salePsf = Math.round(clampedRollPsf * (assessorFmv > borFmv ? 0.97 : 1.01));
+        const borCutPct = Number((((assessorFmv - borFmv) / assessorFmv) * 100).toFixed(1));
         const appellantState = String(row.appellant_state ?? '').trim().toUpperCase();
         const street = String(row.appellant_address ?? '').trim();
         const city = String(row.appellant_city ?? 'Chicago').trim();
         const classCode = String(row.class ?? '591');
-        const twpCode = String(row.township_code ?? '76');
+        const twpCode = String(row.township_code ?? '');
         const peerAddress =
           appellantState === 'IL' && street
-            ? `${street}, ${city}, IL (PIN ${pin})`
-            : `Cook County PIN ${pin} (Class ${classCode} · Twp ${twpCode})`;
+            ? `${street}, ${city}, IL`
+            : `Cook County PIN ${pin} (Twp ${twpCode || 'N/A'})`;
 
+        // Cook BOR 7pny-nedm has NO square footage -> DO NOT fabricate SF or $/SF!
         comps.push({
           id: `cook-peer-${pin}`,
+          kind: 'peer_assessment',
+          parcelId: pin,
           address: peerAddress,
-          distanceMiles: Number((0.3 + comps.length * 0.35).toFixed(1)),
-          grossSqFt: estSf,
-          salePricePerSqFt: salePsf,
-          assessedPerSqFt: clampedRollPsf,
-          capRate: Number((marketCapRate + ((comps.length % 3) - 1) * 0.2).toFixed(2)),
-          yearBuilt: 1982 + (comps.length % 5) * 4,
-          adjustmentPct: Number((((comps.length % 4) - 1.5) * 1.0).toFixed(1)),
+          neighborhood: `Twp ${twpCode || 'N/A'} · Class ${classCode}`,
+          distanceMiles: null,
+          grossSqFt: null,
+          rollMarketValue: assessorFmv,
+          borFinalMarketValue: borFmv,
+          borReductionPct: borCutPct,
+          assessedPerSqFt: null,
+          salePricePerSqFt: null,
+          capRate: null,
+          buildingClass: classCode,
+          yearBuilt: null,
+          adjustmentPct: 0,
+          sourceLabel: 'Cook County BOR Decisions (7pny-nedm)',
+          provenance: 'observed',
         });
         if (comps.length >= 6) break;
       }
 
       res.json({
-        source: 'Cook County Open Data — BOR Reduced Commercial Peers (7pny-nedm)',
+        source: 'Cook County Open Data — BOR Observed Reduction Precedents (7pny-nedm)',
         comps,
         citations: [
           {
@@ -902,69 +1135,126 @@ app.post('/api/comps/discover', async (req: Request, res: Response) => {
       return;
     }
 
-    // Texas §42.26(a)(3) Unequal Appraisal Peer Discovery via Gemini Google Search Grounding
-    const ai = getGeminiClient();
-    const prompt = `Find 5 real comparable commercial ${assetClass} properties near ${submarket || 'Dallas / Houston / Austin'}, Texas suitable for a Texas Tax Code §42.26(a)(3) unequal appraisal equity grid against a ${grossSqFt.toLocaleString()} SF subject assessed at $${Math.round(subjectPsf)}/SF.
-
-Return ONLY valid JSON (no markdown fences):
-{
-  "comps": [
-    {
-      "address": "string (real street address in the same Texas metro)",
-      "distanceMiles": number,
-      "grossSqFt": number,
-      "salePricePerSqFt": number,
-      "assessedPerSqFt": number,
-      "capRate": number,
-      "yearBuilt": number,
-      "adjustmentPct": number
-    }
-  ]
-}`;
-
-    const response = await generateWithRetry(() =>
-      ai.models.generateContent({
-        model: MODEL_NAME,
-        contents: prompt,
-        config: {
-          tools: [{ googleSearch: {} }],
-        },
-      })
-    );
-
-    const match = (response.text ?? '').match(/\{[\s\S]*\}/);
-    if (!match) {
-      res.status(502).json({ error: 'Unable to structure Texas comparable peers. Please retry.' });
-      return;
-    }
-    const parsed = JSON.parse(match[0]) as { comps?: Array<Record<string, unknown>> };
-    const rawChunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
-    const citations = rawChunks
-      .map((c) => (c as { web?: { title?: string; uri?: string } }).web)
-      .filter((w): w is { title?: string; uri: string } => Boolean(w?.uri))
-      .slice(0, 4)
-      .map((w) => ({ title: w.title || w.uri, uri: w.uri }));
-
-    const comps = (parsed.comps ?? []).slice(0, 6).map((c, i) => ({
-      id: `tx-peer-${Date.now()}-${i}`,
-      address: String(c.address || `TX Equity Peer ${i + 1}`),
-      distanceMiles: Math.max(0.1, Number(c.distanceMiles) || 0.8),
-      grossSqFt: Math.max(10_000, Math.round(Number(c.grossSqFt) || grossSqFt)),
-      salePricePerSqFt: Math.max(40, Math.round(Number(c.salePricePerSqFt) || subjectPsf * 0.88)),
-      assessedPerSqFt: Math.max(40, Math.round(Number(c.assessedPerSqFt) || subjectPsf * 0.86)),
-      capRate: Math.min(12, Math.max(4, Number(c.capRate) || marketCapRate)),
-      yearBuilt: Math.min(2025, Math.max(1950, Math.round(Number(c.yearBuilt) || 2012))),
-      adjustmentPct: Math.min(15, Math.max(-15, Number(c.adjustmentPct) || 0)),
-    }));
-
-    res.json({
-      source: 'Texas CAD §42.26(a)(3) Grounded Equity Peers',
-      comps,
-      citations,
+    res.status(501).json({
+      error:
+        'Automated Texas §42.26 peer roll discovery is disabled until official DCAD / HCAD / TCAD bulk export datasets are connected. AI-generated comparables are not permitted.',
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to discover comparable peers.';
+    const message = err instanceof Error ? err.message : 'Failed to discover county peer roll records.';
     console.error('Error in /api/comps/discover:', message);
+    res.status(500).json({ error: message });
+  }
+});
+
+// --- Verified Recorded Deed Sales ONLY (NYC DOF Annualized Sales usep-8jbt) ---
+app.post('/api/sales/discover', async (req: Request, res: Response) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const jurisdiction = String(body.jurisdiction ?? 'NYC');
+    const submarket = String(body.submarket ?? '');
+    const assetClass = String(body.assetClass ?? 'Office');
+    const assessedValue = Math.max(1_000_000, Number(body.assessedValue) || 25_000_000);
+
+    if (jurisdiction !== 'NYC') {
+      res.json({
+        source: `${jurisdiction} Verified Deed Sales`,
+        sales: [],
+        note:
+          jurisdiction === 'Texas'
+            ? 'Texas is a non-disclosure state — recorded deed prices are not published in public CAD rolls. Enter verified CoStar / closing statement sales manually.'
+            : 'Cook County Recorder deed sales bulk feed is not yet connected. Enter verified arm’s-length commercial sales manually.',
+        citations: [],
+      });
+      return;
+    }
+
+    const boroCode = submarket.toLowerCase().includes('brooklyn')
+      ? '3'
+      : submarket.toLowerCase().includes('queens')
+        ? '4'
+        : submarket.toLowerCase().includes('bronx')
+          ? '2'
+          : '1';
+    const taxClass = assetClass === 'Multifamily' ? '2' : '4';
+    const minPrice = Math.max(2_000_000, Math.round(assessedValue * 0.25));
+    const maxPrice = Math.round(assessedValue * 2.5);
+
+    const params = new URLSearchParams({
+      $where: `borough='${boroCode}' AND tax_class_at_time_of_sale='${taxClass}' AND sale_price >= ${minPrice} AND sale_price <= ${maxPrice} AND gross_square_feet > 5000`,
+      $order: 'sale_date DESC',
+      $limit: '15',
+    });
+
+    const url = `https://data.cityofnewyork.us/resource/usep-8jbt.json?${params.toString()}`;
+    const resp = await fetch(url, {
+      headers: { Accept: 'application/json', 'User-Agent': 'Cadastral-Tax-Intelligence/1.0' },
+    });
+
+    if (!resp.ok) {
+      throw new Error(`NYC DOF Annualized Sales API returned HTTP ${resp.status}`);
+    }
+
+    const rows = (await resp.json()) as Array<Record<string, unknown>>;
+    const seen = new Set<string>();
+    const sales: Array<Record<string, unknown>> = [];
+
+    for (const row of rows) {
+      const bbl = `${row.borough ?? boroCode}-${String(row.block ?? '').padStart(5, '0')}-${String(
+        row.lot ?? ''
+      ).padStart(4, '0')}`;
+      const saleDateRaw = String(row.sale_date ?? '').slice(0, 10);
+      const key = `${bbl}-${saleDateRaw}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      const salePrice = Math.round(Number(String(row.sale_price ?? '0').replace(/,/g, '')) || 0);
+      const grossSqFt = Math.round(
+        Number(String(row.gross_square_feet ?? '0').replace(/,/g, '')) || 0
+      );
+      if (salePrice <= 0 || grossSqFt <= 0) continue;
+
+      const salePricePerSqFt = Math.round(salePrice / grossSqFt);
+      const yrRaw = Math.round(Number(row.year_built) || 0);
+
+      sales.push({
+        id: `nyc-sale-${bbl}-${saleDateRaw}`,
+        kind: 'verified_sale',
+        parcelId: bbl,
+        address: String(row.address ?? `BBL ${bbl}`).trim(),
+        neighborhood: String(row.neighborhood ?? NYC_BORO_MAP[boroCode] ?? '').trim(),
+        distanceMiles: null,
+        grossSqFt,
+        salePrice,
+        salePricePerSqFt,
+        saleDate: saleDateRaw || 'Recorded',
+        assessedPerSqFt: null,
+        buildingClass: String(row.building_class_at_time_of ?? '').trim() || undefined,
+        capRate: null,
+        yearBuilt: yrRaw >= 1800 && yrRaw <= 2030 ? yrRaw : null,
+        adjustmentPct: 0,
+        sourceLabel: 'NYC DOF Rolling Sales (usep-8jbt)',
+        provenance: 'observed',
+      });
+      if (sales.length >= 6) break;
+    }
+
+    res.json({
+      source: 'NYC Open Data — DOF Annualized / Rolling Deed Sales (usep-8jbt)',
+      sales,
+      citations: [
+        {
+          title: 'NYC DOF Citywide Annualized Calendar Sales (usep-8jbt)',
+          uri: 'https://data.cityofnewyork.us/City-Government/NYC-Citywide-Annualized-Calendar-Sales-Update/usep-8jbt',
+        },
+        {
+          title: 'NYC ACRIS Official Deed & Mortgage Records',
+          uri: 'https://a836-acris.nyc.gov/CP/',
+        },
+      ],
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Failed to fetch verified deed sales.';
+    console.error('Error in /api/sales/discover:', message);
     res.status(500).json({ error: message });
   }
 });
@@ -978,19 +1268,19 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req: Request, res: Response) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+    const distPath = path.resolve(__dirname, 'dist');
+    app.use(express.static(distPath));
+    app.get('/{*path}', (_req: Request, res: Response) => {
+      res.sendFile(path.join(distPath, 'index.html'));
     });
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Cadastral server running on http://0.0.0.0:${PORT}`);
+    console.log(`Cadastral server listening on http://0.0.0.0:${PORT}`);
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start server:', err);
+  console.error('Failed to start Cadastral server:', err);
   process.exit(1);
 });

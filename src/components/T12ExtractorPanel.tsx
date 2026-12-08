@@ -14,14 +14,18 @@ interface T12ExtractorPanelProps {
 }
 
 function buildSampleYardiT12(property: PropertyAsset): string {
-  const gpr = Math.round(property.noi * 2.05);
-  const vacLoss = Math.round(gpr * ((property.vacancyRate + 2.2) / 100));
-  const concessions = Math.round(gpr * 0.032);
+  const baseNoi = property.noi > 0 ? property.noi : Math.round(property.assessedValue * 0.095);
+  const baseVac = property.vacancyRate > 0 ? property.vacancyRate : 14.0;
+  const baseExp = property.expenseRatio > 0 ? property.expenseRatio : 38.0;
+  const baseSf = property.grossSqFt > 0 ? property.grossSqFt : 150_000;
+  const gpr = Math.round(baseNoi * 1.9);
+  const vacLoss = Math.round(gpr * ((baseVac + 1.5) / 100));
+  const concessions = Math.round(gpr * 0.025);
   const recoveries = Math.round(property.assessedValue * (property.effectiveTaxRate / 100) * 0.42);
   const egi = gpr - vacLoss - concessions + recoveries;
   const taxes = Math.round(property.assessedValue * (property.effectiveTaxRate / 100));
-  const opex = Math.round(egi * ((property.expenseRatio + 1.8) / 100));
-  const tilc = Math.round(property.grossSqFt * 1.45);
+  const opex = Math.round(egi * (baseExp / 100));
+  const tilc = Math.round(baseSf * 1.45);
   const noiAfterTax = egi - opex - taxes;
 
   return `YARDI VOYAGER — TRAILING 12 MONTH INCOME STATEMENT (AUDITED)

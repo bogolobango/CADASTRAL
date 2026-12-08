@@ -63,7 +63,7 @@ service cloud.firestore {
 
     function isValidCompsList(listVal) {
       return listVal is list &&
-        listVal.size() <= 8 &&
+        listVal.size() <= 12 &&
         (listVal.size() == 0 || listVal[0] is map);
     }
 
@@ -71,6 +71,26 @@ service cloud.firestore {
       return listVal is list &&
         listVal.size() <= maxItems &&
         (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 400));
+    }
+
+    function isValidProvenanceTag(val) {
+      return val in ['observed', 'user_entered', 'estimated', 'missing'];
+    }
+
+    function isValidProvenanceMap(val) {
+      return val is map &&
+        val.keys().hasOnly([
+          'rollValue', 'priorRollValue', 'grossSqFt', 'yearBuilt',
+          'noi', 'vacancyRate', 'expenseRatio', 'marketCapRate'
+        ]) &&
+        (!('rollValue' in val) || isValidProvenanceTag(val.rollValue)) &&
+        (!('priorRollValue' in val) || isValidProvenanceTag(val.priorRollValue)) &&
+        (!('grossSqFt' in val) || isValidProvenanceTag(val.grossSqFt)) &&
+        (!('yearBuilt' in val) || isValidProvenanceTag(val.yearBuilt)) &&
+        (!('noi' in val) || isValidProvenanceTag(val.noi)) &&
+        (!('vacancyRate' in val) || isValidProvenanceTag(val.vacancyRate)) &&
+        (!('expenseRatio' in val) || isValidProvenanceTag(val.expenseRatio)) &&
+        (!('marketCapRate' in val) || isValidProvenanceTag(val.marketCapRate));
     }
 
     function isValidPropertyAsset(data, userId) {
@@ -88,7 +108,8 @@ service cloud.firestore {
           'effectiveTaxRate', 'noi', 'marketCapRate', 'vacancyRate', 'expenseRatio',
           'weightIncome', 'weightComps', 'weightEquity', 'contingencyFeePct', 'evidenceFee',
           'appealStage', 'assignedCounsel', 'filingDeadline', 'primaryArgument',
-          'realizedReduction', 'compsSummary', 'createdAt', 'updatedAt'
+          'realizedReduction', 'compsSummary', 'verifiedSales', 'dataProvenance',
+          'createdAt', 'updatedAt'
         ]) &&
         data.ownerId is string && isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid &&
         data.parcelId is string && data.parcelId.size() >= 1 && data.parcelId.size() <= 64 &&
@@ -97,8 +118,8 @@ service cloud.firestore {
         data.jurisdiction is string && isValidJurisdiction(data.jurisdiction) &&
         data.submarket is string && data.submarket.size() >= 1 && data.submarket.size() <= 80 &&
         data.assetClass is string && isValidAssetClass(data.assetClass) &&
-        data.grossSqFt is number && data.grossSqFt > 0 && data.grossSqFt <= 50000000 &&
-        data.yearBuilt is int && data.yearBuilt >= 1800 && data.yearBuilt <= 2035 &&
+        data.grossSqFt is number && data.grossSqFt >= 0 && data.grossSqFt <= 50000000 &&
+        data.yearBuilt is int && data.yearBuilt >= 0 && data.yearBuilt <= 2035 &&
         data.assessedValue is number && data.assessedValue > 0 && data.assessedValue <= 50000000000 &&
         data.priorAssessedValue is number && data.priorAssessedValue >= 0 && data.priorAssessedValue <= 50000000000 &&
         data.effectiveTaxRate is number && data.effectiveTaxRate > 0 && data.effectiveTaxRate <= 25 &&
@@ -117,6 +138,8 @@ service cloud.firestore {
         data.primaryArgument is string && data.primaryArgument.size() <= 80 &&
         data.realizedReduction is number && data.realizedReduction >= 0 && data.realizedReduction <= 50000000000 &&
         isValidCompsList(data.compsSummary) &&
+        (!('verifiedSales' in data) || isValidCompsList(data.verifiedSales)) &&
+        (!('dataProvenance' in data) || isValidProvenanceMap(data.dataProvenance)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -193,11 +216,11 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           hasValidParentWorkspace(userId) &&
           (
-            // Action 1: Update AVM model parameters, weighting, and discovered comps
+            // Action 1: Update AVM model parameters, weighting, peers, verified sales, and provenance
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'noi', 'marketCapRate', 'vacancyRate', 'expenseRatio',
+              'noi', 'marketCapRate', 'vacancyRate', 'expenseRatio', 'grossSqFt',
               'weightIncome', 'weightComps', 'weightEquity', 'primaryArgument',
-              'compsSummary', 'updatedAt'
+              'compsSummary', 'verifiedSales', 'dataProvenance', 'updatedAt'
             ]) ||
             // Action 2: Advance appeal pipeline, counsel, contingency terms, or record outcome
             incoming().diff(existing()).affectedKeys().hasOnly([
@@ -207,7 +230,7 @@ service cloud.firestore {
             // Action 3: Edit core property roll details
             incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'address', 'parcelId', 'submarket', 'assessedValue',
-              'priorAssessedValue', 'effectiveTaxRate', 'grossSqFt', 'updatedAt'
+              'priorAssessedValue', 'effectiveTaxRate', 'grossSqFt', 'yearBuilt', 'updatedAt'
             ])
           );
 
